@@ -1,6 +1,6 @@
 {
   "name": "server",
-  "version": "1.0.17-dev.35",
+  "version": "1.0.17-dev.36",
   "main": "index.js",
   "license": "MIT",
   "private": true,
