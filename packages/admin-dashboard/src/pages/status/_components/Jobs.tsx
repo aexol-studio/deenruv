@@ -108,7 +108,7 @@ export const Jobs = () => {
     }),
     [stateFilter, jobQueueFilter],
   );
-  const { objects, refetch, Paginate, Search } = useDetailListHook({
+  const { objects, refetch, Paginate, Search, loading } = useDetailListHook({
     searchFields: ['queueName'],
     fetch: async ({ page, perPage, filter, filterOperator }) => {
       const { jobs } = await apiClient('query')({
@@ -282,7 +282,7 @@ export const Jobs = () => {
         </div>
       }
     >
-      <ListTable {...{ columns, isFiltered: false, table, Paginate, tableId: 'jobs-list-view' as any }} />
+      <ListTable {...{ columns, isFiltered: false, table, Paginate, tableId: 'jobs-list-view' as any, loading }} />
     </CustomCard>
   );
 };

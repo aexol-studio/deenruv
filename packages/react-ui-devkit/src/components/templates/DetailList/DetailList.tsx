@@ -47,7 +47,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   ImageWithPreview,
-  LoadingMask,
   TableLabel,
 } from "@/components";
 import { ListTable } from "@/components/molecules/ListTable";
@@ -712,9 +711,7 @@ export function DetailList<
         sortButton={SortButton}
         table={table}
       >
-        {loading ? (
-          <LoadingMask />
-        ) : (
+        <>
           <div
             className={cn(
               "flex h-full min-h-0 w-full flex-col overflow-hidden",
@@ -873,11 +870,12 @@ export function DetailList<
                   table,
                   Paginate,
                   tableId: tableId as LocationKeys,
+                  loading,
                 }}
               />
             </div>
           </div>
-        )}
+        </>
       </DetailListStoreProvider>
     </PageBlock>
   );

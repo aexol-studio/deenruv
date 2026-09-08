@@ -24,9 +24,10 @@ import {
 } from "react";
 import React from "react";
 import { cn } from "@/lib";
-import { LocationKeys } from "@/types/types.js";
+import type { LocationKeys } from "@/types/types.js";
 import { EmptyState } from "@/universal_components/EmptyState.js";
 import { useTranslation } from "@/hooks/useTranslation.js";
+import { Loader2 } from "lucide-react";
 
 interface ListTableProps<TData, TValue> {
   tableId: LocationKeys;
@@ -34,6 +35,7 @@ interface ListTableProps<TData, TValue> {
   isFiltered: boolean;
   table: ReactTable<TData>;
   Paginate: ReactNode;
+  loading?: boolean;
 }
 
 const NARROW_COLUMN_IDS = ["select-id", "select", "actions"];
@@ -106,6 +108,7 @@ export function ListTable<TData, TValue>({
   isFiltered,
   Paginate,
   tableId,
+  loading = false,
 }: ListTableProps<TData, TValue>) {
   const tableWrapperRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
@@ -181,7 +184,8 @@ export function ListTable<TData, TValue>({
     <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
       <div
         ref={tableWrapperRef}
-        className="min-h-0 w-full min-w-0 max-w-full flex-1 overflow-auto border border-border/80 bg-card"
+        className="relative min-h-0 w-full min-w-0 max-w-full flex-1 overflow-hidden border border-border/80 bg-card"
+        aria-busy={loading}
       >
         <Table
           className={cn("w-full")}
@@ -189,6 +193,8 @@ export function ListTable<TData, TValue>({
             "min-w-0 max-w-full",
             !table.getRowModel().rows?.length && "flex min-h-[22rem]",
           )}
+          inert={loading}
+          aria-hidden={loading || undefined}
         >
           <TableHeader className="sticky top-0 z-20 border-b border-border/80 bg-card/95 backdrop-blur">
             {table.getHeaderGroups().map((headerGroup) => (
@@ -324,6 +330,20 @@ export function ListTable<TData, TValue>({
             )}
           </TableBody>
         </Table>
+        {loading && (
+          <div
+            className="absolute inset-0 z-30 flex items-center justify-center bg-card/80 backdrop-blur-[1px]"
+            role="status"
+          >
+            <div className="flex items-center gap-2 border border-border/70 bg-background/95 px-3 py-2 text-sm font-medium text-foreground shadow-sm">
+              <Loader2
+                className="size-4 animate-spin text-primary"
+                aria-hidden="true"
+              />
+              <span>{t("loading")}</span>
+            </div>
+          </div>
+        )}
       </div>
       <div className="mt-2 flex shrink-0 flex-col gap-2 border border-border/70 bg-card/80 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="inline-flex h-7 w-fit items-center border border-border/70 bg-muted/30 px-3 text-xs font-medium text-muted-foreground">
