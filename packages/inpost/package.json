@@ -1,6 +1,6 @@
 {
   "name": "@deenruv/inpost",
-  "version": "1.0.17-dev.36",
+  "version": "1.0.17-dev.37",
   "type": "commonjs",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
