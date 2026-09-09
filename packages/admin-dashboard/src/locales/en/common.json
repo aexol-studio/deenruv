@@ -1008,6 +1008,11 @@
     "undefined": "Other"
   },
   "selectedValue": "{{from}} of {{to}} lines selected",
+  "dataTable": {
+    "label": "Data table",
+    "caption": "Data table. Scroll horizontally to view additional columns.",
+    "selectionSummary": "{{selected}} of {{loaded}} loaded rows selected"
+  },
   "deleteOrCancel": "Delete/Cancel option selected",
   "actionsMenu": {
     "openMenu": "Open menu",

@@ -4,15 +4,23 @@ import { cn } from "@/lib/utils";
 
 const Table = React.forwardRef<
   HTMLTableElement,
-  React.HTMLAttributes<HTMLTableElement> & { containerClassName?: string }
->(({ className, containerClassName, ...props }, ref) => (
+  React.HTMLAttributes<HTMLTableElement> & {
+    containerClassName?: string;
+    containerProps?: React.HTMLAttributes<HTMLDivElement>;
+  }
+>(({ className, containerClassName, containerProps, ...props }, ref) => (
   <div
     style={{
       scrollbarWidth: "thin",
       scrollbarColor:
         "color-mix(in srgb, var(--foreground) 18%, transparent) transparent",
     }}
-    className={cn("relative h-full w-full overflow-auto", containerClassName)}
+    {...containerProps}
+    className={cn(
+      "relative h-full w-full overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+      containerClassName,
+      containerProps?.className,
+    )}
   >
     <table
       ref={ref}

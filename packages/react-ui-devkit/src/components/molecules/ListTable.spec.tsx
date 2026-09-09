@@ -13,15 +13,20 @@ vi.mock("@/components", () => ({
   ListViewMarker: () => null,
   Table: ({
     containerClassName,
+    containerProps,
     className,
     children,
     ...props
-  }: React.ComponentProps<"table"> & { containerClassName?: string }) => (
+  }: React.ComponentProps<"table"> & {
+    containerClassName?: string;
+    containerProps?: React.ComponentProps<"div">;
+  }) => (
     <div
       className={["relative h-full w-full overflow-auto", containerClassName]
         .filter(Boolean)
         .join(" ")}
       data-testid="table-scroll-container"
+      {...containerProps}
     >
       <table className={className} {...props}>
         {children}
@@ -29,6 +34,9 @@ vi.mock("@/components", () => ({
     </div>
   ),
   TableBody: (props: React.ComponentProps<"tbody">) => <tbody {...props} />,
+  TableCaption: (props: React.ComponentProps<"caption">) => (
+    <caption {...props} />
+  ),
   TableCell: (props: React.ComponentProps<"td">) => <td {...props} />,
   TableHead: (props: React.ComponentProps<"th">) => <th {...props} />,
   TableHeader: (props: React.ComponentProps<"thead">) => <thead {...props} />,
@@ -49,7 +57,15 @@ vi.mock("@/universal_components/EmptyState.js", () => ({
 
 vi.mock("@/hooks/useTranslation.js", () => ({
   useTranslation: () => ({
-    t: (key: string) => (key === "loading" ? "Loading..." : key),
+    t: (key: string, values?: Record<string, number>) => {
+      if (key === "loading") return "Loading...";
+      if (key === "dataTable.label") return "Data table";
+      if (key === "dataTable.caption") return "Scrollable data table";
+      if (key === "dataTable.selectionSummary") {
+        return `${values?.selected} of ${values?.loaded} loaded rows selected`;
+      }
+      return key;
+    },
   }),
 }));
 
@@ -68,6 +84,12 @@ type Row = { id: string; name: string };
 
 const columns: ColumnDef<Row>[] = [
   {
+    id: "select-id",
+    header: () => <input aria-label="Select loaded rows" type="checkbox" />,
+    cell: () => <input aria-label="Select row" type="checkbox" />,
+    size: 35,
+  },
+  {
     accessorKey: "name",
     header: "Name",
     cell: ({ row }) => (
@@ -81,6 +103,12 @@ const ListTableFixture = ({ loading }: { loading?: boolean }) => {
     columns,
     data: [{ id: "1", name: "Existing row" }],
     getCoreRowModel: getCoreRowModel(),
+    initialState: {
+      rowSelection: { "0": true },
+      columnPinning: {
+        left: ["select-id"],
+      },
+    },
   });
 
   return (
@@ -104,7 +132,7 @@ describe("ListTable loading state", () => {
     (loading) => {
       const html = renderTable(loading);
 
-      expect(html).not.toContain('role="status"');
+      expect(html).not.toContain("Loading...");
       expect(html).toContain('aria-busy="false"');
       expect(html).not.toContain('inert=""');
       expect(html).not.toContain("aria-hidden");
@@ -145,5 +173,46 @@ describe("ListTable loading state", () => {
     expect(html).toContain("Loading...");
     expect(html).toContain("Existing row");
     expect(paginatorStart).toBeGreaterThan(statusEnd);
+  });
+});
+
+describe("ListTable semantics", () => {
+  it("exposes a named scroll region and native table caption without grid semantics", () => {
+    const html = renderToStaticMarkup(<ListTableFixture />);
+
+    expect(html).toContain('role="region"');
+    expect(html).toContain('aria-label="Data table"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain(
+      '<caption class="sr-only">Scrollable data table</caption>',
+    );
+    expect(html).not.toContain('role="grid"');
+  });
+
+  it("describes selection as loaded-row selection and keeps pagination outside the busy surface", () => {
+    const html = renderToStaticMarkup(<ListTableFixture loading />);
+    const selectionStart = html.indexOf("1 of 1 loaded rows selected");
+    const paginatorStart = html.indexOf('data-testid="paginator"');
+
+    expect(selectionStart).toBeGreaterThan(-1);
+    expect(html.slice(selectionStart - 300, selectionStart)).toContain(
+      'aria-live="polite"',
+    );
+    expect(paginatorStart).toBeGreaterThan(selectionStart);
+  });
+
+  it("uses cohesive semantic surface and selected-row styling", () => {
+    const html = renderToStaticMarkup(<ListTableFixture />);
+
+    expect(html).toContain(
+      "rounded-xl border border-border/80 bg-card shadow-sm",
+    );
+    expect(html).toContain('data-state="selected"');
+    expect(html).toContain("data-[state=selected]:bg-accent");
+    expect(html).toContain("position:sticky");
+    expect(html).toContain(
+      "bg-card group-hover:bg-muted group-data-[state=selected]:bg-accent",
+    );
+    expect(html).toContain("border-t border-border bg-muted/20");
   });
 });

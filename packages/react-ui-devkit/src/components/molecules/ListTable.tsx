@@ -8,6 +8,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableCaption,
   TableHead,
   TableHeader,
   TableRow,
@@ -91,16 +92,19 @@ const getCommonPinningStyles = <T,>(
   return styles;
 };
 
-const getCommonClassNameStyles = <T,>(column: Column<T>): string => {
+const getCommonClassNameStyles = <T,>(
+  column: Column<T>,
+  surface: "header" | "body",
+): string => {
   const isPinned = column.getIsPinned();
   if (!isPinned) return "";
-  return cn(
-    "bg-card group-hover:bg-muted/40 group-data-[state=selected]:bg-primary/10",
-  );
+  return surface === "header"
+    ? "bg-muted"
+    : "bg-card group-hover:bg-muted group-data-[state=selected]:bg-accent group-data-[state=selected]:group-hover:bg-accent";
 };
 
-const TABLE_HEADER_HEIGHT = 40;
-const MINIMUM_ROW_HEIGHT = 30;
+const TABLE_HEADER_HEIGHT = 44;
+const MINIMUM_ROW_HEIGHT = 44;
 
 export function ListTable<TData, TValue>({
   table,
@@ -114,6 +118,9 @@ export function ListTable<TData, TValue>({
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const { t } = useTranslation("common");
   const [showPinned, setShowPinned] = useState(false);
+  const rows = table.getRowModel().rows;
+  const selectedRows = table.getFilteredSelectedRowModel().rows.length;
+  const loadedRows = table.getFilteredRowModel().rows.length;
 
   useEffect(() => {
     const checkScroll = () => {
@@ -153,11 +160,7 @@ export function ListTable<TData, TValue>({
         }
       });
     }
-  }, [
-    table.getRowModel().rows.length,
-    rowRefs.current,
-    table.getState().pagination.pageIndex,
-  ]);
+  }, [rows.length, rowRefs.current, table.getState().pagination.pageIndex]);
 
   useEffect(() => {
     const PADDING_X_VALUE = 64;
@@ -181,22 +184,30 @@ export function ListTable<TData, TValue>({
   }, [tableWrapperRef]);
 
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
       <div
         ref={tableWrapperRef}
-        className="relative min-h-0 w-full min-w-0 max-w-full flex-1 overflow-hidden border border-border/80 bg-card"
+        className="relative min-h-0 w-full min-w-0 max-w-full flex-1 overflow-hidden bg-card"
         aria-busy={loading}
       >
         <Table
           className={cn("w-full")}
           containerClassName={cn(
-            "min-w-0 max-w-full",
-            !table.getRowModel().rows?.length && "flex min-h-[22rem]",
+            "min-w-0 max-w-full rounded-t-xl",
+            !rows.length && "flex min-h-[22rem]",
           )}
+          containerProps={{
+            "aria-label": t("dataTable.label"),
+            role: "region",
+            tabIndex: 0,
+          }}
           inert={loading}
           aria-hidden={loading || undefined}
         >
-          <TableHeader className="sticky top-0 z-20 border-b border-border/80 bg-card/95 backdrop-blur">
+          <TableCaption className="sr-only">
+            {t("dataTable.caption")}
+          </TableCaption>
+          <TableHeader className="sticky top-0 z-20 border-b border-border bg-muted">
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow noHover key={headerGroup.id}>
                 {headerGroup.headers.map((header) => {
@@ -214,9 +225,9 @@ export function ListTable<TData, TValue>({
                     <TableHead
                       key={header.id}
                       className={cn(
-                        "relative border-b border-border/80 bg-card/95 last:pr-4",
+                        "relative h-11 border-b border-border bg-muted text-foreground/70 last:pr-4",
                         !isSelectionHeader && "first:pl-4",
-                        getCommonClassNameStyles(header.column),
+                        getCommonClassNameStyles(header.column, "header"),
                       )}
                       style={{
                         ...getCommonPinningStyles(header.column, showPinned),
@@ -253,14 +264,13 @@ export function ListTable<TData, TValue>({
             ))}
           </TableHeader>
           <TableBody>
-            {table.getRowModel().rows?.length ? (
-              table.getRowModel().rows.map((row, idx) => {
-                rowRefs.current = [];
+            {rows.length ? (
+              rows.map((row, idx) => {
                 return (
                   <TableRow
                     key={row.id}
                     data-state={row.getIsSelected() && "selected"}
-                    className="group border-b border-border/50 transition-colors last:border-b-0 hover:bg-muted/40 data-[state=selected]:bg-primary/10"
+                    className="group border-b border-border/60 motion-safe:transition-colors motion-safe:duration-150 motion-reduce:transition-none last:border-b-0 hover:bg-muted data-[state=selected]:bg-accent"
                     ref={(el) => {
                       rowRefs.current[idx] = el;
                     }}
@@ -288,12 +298,11 @@ export function ListTable<TData, TValue>({
                         <TableCell
                           key={cell.id}
                           className={cn(
-                            "whitespace-nowrap border-b border-border/50 last:pr-4",
+                            "whitespace-nowrap border-b border-border/50 py-3 text-foreground/85 last:pr-4",
                             !isSelectionCell && "first:pl-4",
-                            idx === table.getRowModel().rows.length - 1 &&
-                              "border-b-0",
+                            idx === rows.length - 1 && "border-b-0",
                             !isNarrowCell && "overflow-hidden",
-                            getCommonClassNameStyles(cell.column),
+                            getCommonClassNameStyles(cell.column, "body"),
                           )}
                           style={{
                             ...getCommonPinningStyles(cell.column, showPinned),
@@ -332,12 +341,13 @@ export function ListTable<TData, TValue>({
         </Table>
         {loading && (
           <div
-            className="absolute inset-0 z-30 flex items-center justify-center bg-card/80 backdrop-blur-[1px]"
+            className="absolute inset-0 z-30 flex items-center justify-center bg-background/70 backdrop-blur-[1px] motion-reduce:backdrop-blur-none"
             role="status"
+            aria-live="polite"
           >
-            <div className="flex items-center gap-2 border border-border/70 bg-background/95 px-3 py-2 text-sm font-medium text-foreground shadow-sm">
+            <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground shadow-lg">
               <Loader2
-                className="size-4 animate-spin text-primary"
+                className="size-4 animate-spin text-primary motion-reduce:animate-none"
                 aria-hidden="true"
               />
               <span>{t("loading")}</span>
@@ -345,14 +355,25 @@ export function ListTable<TData, TValue>({
           </div>
         )}
       </div>
-      <div className="mt-2 flex shrink-0 flex-col gap-2 border border-border/70 bg-card/80 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex h-7 w-fit items-center border border-border/70 bg-muted/30 px-3 text-xs font-medium text-muted-foreground">
-          {t("selectedValue", {
-            from: table.getFilteredSelectedRowModel().rows.length,
-            to: table.getFilteredRowModel().rows.length,
+      <div className="flex shrink-0 flex-col gap-3 border-t border-border bg-muted/20 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          className={cn(
+            "inline-flex min-h-8 w-fit items-center rounded-full border px-3 text-xs font-medium",
+            selectedRows > 0
+              ? "border-primary/30 bg-primary/10 text-primary"
+              : "border-border bg-background text-muted-foreground",
+          )}
+          role="status"
+          aria-live="polite"
+        >
+          {t("dataTable.selectionSummary", {
+            selected: selectedRows,
+            loaded: loadedRows,
           })}
         </div>
-        <div className="flex w-full justify-end sm:w-auto">{Paginate}</div>
+        <div className="flex w-full min-w-0 flex-wrap justify-end sm:w-auto">
+          {Paginate}
+        </div>
       </div>
     </div>
   );

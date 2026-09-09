@@ -1007,6 +1007,11 @@
     "undefined": "Inne"
   },
   "selectedValue": "wybrano {{from}} z {{to}} wierszy",
+  "dataTable": {
+    "label": "Tabela danych",
+    "caption": "Tabela danych. Przewiń poziomo, aby zobaczyć dodatkowe kolumny.",
+    "selectionSummary": "Wybrano {{selected}} z {{loaded}} wczytanych wierszy"
+  },
   "deleteOrCancel": "Wybrano opcję Usuń/Anuluj",
   "actionsMenu": {
     "openMenu": "Otwórz menu",
