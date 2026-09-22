@@ -1,5 +1,5 @@
 import { Card, CardContent, useTranslation } from "@deenruv/react-ui-devkit";
-import { TooltipProps } from "recharts";
+import { TooltipContentProps } from "recharts";
 import {
   NameType,
   ValueType,
@@ -7,7 +7,7 @@ import {
 import React from "react";
 
 interface CustomBarChartTooltipProps {
-  chartProps: TooltipProps<ValueType, NameType>;
+  chartProps: TooltipContentProps<ValueType, NameType>;
   currencyCode: string;
 }
 export const CustomBarChartTooltip: React.FC<CustomBarChartTooltipProps> = ({

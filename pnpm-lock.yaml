@@ -2181,8 +2181,8 @@ importers:
         specifier: ^7.13.0
         version: 7.13.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       recharts:
-        specifier: ^2.12.7
-        version: 2.15.4(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+        specifier: ^3.8.1
+        version: 3.8.1(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react-is@19.2.7)(react@19.2.7)(redux@5.0.1)
       sonner:
         specifier: ^1.4.41
         version: 1.7.4(react-dom@19.2.7(react@19.2.7))(react@19.2.7)

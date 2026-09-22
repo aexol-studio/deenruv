@@ -7,7 +7,7 @@ import {
   useTranslation,
 } from "@deenruv/react-ui-devkit";
 import { ChartMetricType } from "../../zeus";
-import { TooltipProps } from "recharts";
+import { TooltipContentProps } from "recharts";
 import {
   NameType,
   ValueType,
@@ -26,7 +26,7 @@ const metricTypeLabels: Record<ChartMetricType, DataTKeys> = {
 };
 
 interface CustomTooltipProps {
-  chartProps: TooltipProps<ValueType, NameType>;
+  chartProps: TooltipContentProps<ValueType, NameType>;
   language: string;
   selectedAvailableProducts: { id: string; color: string }[];
   shouldShowCompare: boolean;
