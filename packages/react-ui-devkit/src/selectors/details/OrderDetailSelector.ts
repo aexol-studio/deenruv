@@ -31,6 +31,7 @@ const productVariantSelector = Selector("ProductVariant")({
 
 const draftOrderLineSelector = Selector("OrderLine")({
   id: true,
+  featuredAsset: { id: true, preview: true },
   quantity: true,
   discountedLinePrice: true,
   discountedLinePriceWithTax: true,

@@ -48,6 +48,7 @@ import { toast } from 'sonner';
 import type { OnPriceQuantityChangeApproveInput } from './OrderLineActionModal/types.js';
 import { OrderLineActionModal } from './OrderLineActionModal/index.js';
 import { CustomComponent } from './CustomComponent.js';
+import { getOrderLineImagePreview } from './OrderLineImage.logic.js';
 import { OrderLineCustomFields } from './OrderLineCustomFields.js';
 import { SpecialLineItem } from './SpecialLineItem.js';
 
@@ -455,11 +456,7 @@ export const ProductsCard: React.FC = () => {
                           <div className="flex w-max items-center gap-3">
                             <ImageWithPreview
                               imageClassName="aspect-square w-12 h-12 rounded-md object-cover border border-border"
-                              src={
-                                line.productVariant.featuredAsset?.preview ||
-                                line.productVariant.product?.featuredAsset?.preview ||
-                                '/placeholder.svg'
-                              }
+                              src={getOrderLineImagePreview(line)}
                             />
                             <div className="font-medium text-primary">{line.productVariant.product.name}</div>
                           </div>

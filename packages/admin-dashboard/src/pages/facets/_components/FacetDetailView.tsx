@@ -120,6 +120,8 @@ export const FacetsDetailView = () => {
     }
   }, [currentTranslationValue?.name, editMode]);
 
+  const channelBulkActions = EntityChannelManagementBulkAction(tableId);
+
   return (
     <main className="my-4">
       <div className="flex flex-col gap-3">
@@ -197,7 +199,7 @@ export const FacetsDetailView = () => {
             <DetailList
               entityName="FacetValue"
               hideColumns={['customFields', 'createdAt', 'updatedAt']}
-              additionalBulkActions={[...EntityChannelManagementBulkAction(tableId)]}
+              additionalBulkActions={[...channelBulkActions]}
               fetch={fetchFacetValues}
               onRemove={onRemove}
               route={{
