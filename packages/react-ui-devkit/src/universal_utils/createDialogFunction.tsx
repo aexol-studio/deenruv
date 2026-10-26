@@ -36,6 +36,7 @@ export function createDialog<T = boolean>(options: DialogOptions): Promise<T> {
     document.body.appendChild(container);
 
     const root = createRoot(container);
+    let settled = false;
 
     const cleanup = () => {
       root.unmount();
@@ -45,13 +46,24 @@ export function createDialog<T = boolean>(options: DialogOptions): Promise<T> {
     };
 
     const handleClose = () => {
+      if (settled) return;
+      settled = true;
       cleanup();
       resolve(false as T);
     };
 
     const handleButtonClick = (button: DialogButton) => {
+      if (settled) return;
+      settled = true;
       if (button.onClick) {
-        const result = button.onClick();
+        let result: unknown;
+        try {
+          result = button.onClick();
+        } catch (error) {
+          // Preserve the open dialog when a callback fails, allowing a retry.
+          settled = false;
+          throw error;
+        }
         cleanup();
         resolve(result as T);
       } else {
@@ -64,10 +76,7 @@ export function createDialog<T = boolean>(options: DialogOptions): Promise<T> {
 
     root.render(
       <Dialog open={true} onOpenChange={(open) => !open && handleClose()}>
-        <DialogContent
-          onInteractOutside={handleClose}
-          onEscapeKeyDown={handleClose}
-        >
+        <DialogContent>
           {options.title && (
             <DialogHeader>
               <DialogTitle>{options.title}</DialogTitle>

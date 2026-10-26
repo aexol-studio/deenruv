@@ -33,6 +33,7 @@ export function createDialogFromComponent<
     document.body.appendChild(container);
 
     const root = createRoot(container);
+    let settled = false;
 
     const cleanup = () => {
       root.unmount();
@@ -41,38 +42,44 @@ export function createDialogFromComponent<
       }
     };
 
-    const handleClose = () => {
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      // Claim settlement before unmount, whose effect cleanup may call close.
+      settled = true;
       cleanup();
-      reject(new Error(CLOSED_WITHOUT_RESOLUTION));
+      finish();
+    };
+
+    const handleClose = () => {
+      settle(() => reject(new Error(CLOSED_WITHOUT_RESOLUTION)));
     };
 
     const handleResolve = (value: InferDialogProps<C>["returnType"]) => {
-      cleanup();
-      resolve(value);
+      settle(() => resolve(value));
     };
 
     const props = {
       data,
       resolve: handleResolve,
       reject: (reason?: any) => {
-        cleanup();
-        reject(reason);
+        settle(() => reject(reason));
       },
       close: handleClose,
     } as React.ComponentProps<C>;
 
     root.render(
-      <Dialog
-        open={true}
-        onOpenChange={(open) =>
-          !open && !options.preventOutsideClose && handleClose()
-        }
-      >
+      <Dialog open={true} onOpenChange={(open) => !open && handleClose()}>
         <DialogContent
           onInteractOutside={
-            options.preventOutsideClose ? undefined : handleClose
+            options.preventOutsideClose
+              ? (event) => event.preventDefault()
+              : undefined
           }
-          onEscapeKeyDown={options.preventEscapeClose ? undefined : handleClose}
+          onEscapeKeyDown={
+            options.preventEscapeClose
+              ? (event) => event.preventDefault()
+              : undefined
+          }
           className={options.className}
         >
           {React.createElement(DialogComponent, props)}
