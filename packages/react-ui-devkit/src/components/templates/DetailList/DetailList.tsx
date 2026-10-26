@@ -1,4 +1,5 @@
 import { useDetailListHook } from "./useDetailListHook";
+import { isColumnOrder, isColumnVisibility } from "./tablePreferences.js";
 import {
   ColumnDef,
   ColumnFiltersState,
@@ -247,11 +248,15 @@ export function DetailList<
   const [rowSelection, setRowSelection] = useState({});
   const [deleteDialogOpened, setDeleteDialogOpened] = useState(false);
   const [columnsVisibilityState, setColumnsVisibilityState] =
-    useLocalStorage<VisibilityState>(`${tableId}-table-visibility`, {
-      id: true,
-      createdAt: true,
-      updatedAt: true,
-    });
+    useLocalStorage<VisibilityState>(
+      `${tableId}-table-visibility`,
+      {
+        id: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+      isColumnVisibility,
+    );
 
   const getTableDefaultOrder = (
     additional?: (string | undefined)[],
@@ -319,6 +324,7 @@ export function DetailList<
   const [columnsOrderState, setColumnsOrderState] = useLocalStorage<string[]>(
     `${tableId}-table-order`,
     [],
+    isColumnOrder,
   );
 
   const columnsTranslations = t("columns", { returnObjects: true });

@@ -1,12 +1,13 @@
-import { ChannelType } from "@/selectors";
+import type { ChannelType } from "../selectors/BaseSelectors.js";
 import { LanguageCode } from "@deenruv/admin-types";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { sanitizeSettings, settingsStorage } from "./settingsStorage.js";
 
 export const SETTINGS_LOCAL_STORAGE_KEY = "deenruv-admin-panel-storage";
 type ThemeType = "dark" | "light" | "system";
 
-interface Settings {
+export interface Settings {
   language: LanguageCode;
   translationsLanguage: LanguageCode;
   token: string | undefined;
@@ -26,20 +27,8 @@ interface Actions {
   setAvailableLanguages(languages: LanguageCode[]): void;
 }
 
-const storage = {
-  getItem: (name: string) => {
-    const str = localStorage.getItem(name);
-    if (!str) return null;
-    return JSON.parse(str);
-  },
-  setItem: (name: string, value: unknown) => {
-    localStorage.setItem(name, JSON.stringify(value));
-  },
-  removeItem: (name: string) => localStorage.removeItem(name),
-};
-
 export const useSettings = create<Settings & Actions>()(
-  persist(
+  persist<Settings & Actions, [], [], Partial<Settings>>(
     (set) => ({
       translationsLanguage: LanguageCode.en,
       language: LanguageCode.en,
@@ -66,6 +55,14 @@ export const useSettings = create<Settings & Actions>()(
       setAvailableLanguages: (availableLanguages) =>
         set({ availableLanguages }),
     }),
-    { name: SETTINGS_LOCAL_STORAGE_KEY, storage },
+    {
+      name: SETTINGS_LOCAL_STORAGE_KEY,
+      storage: settingsStorage,
+      partialize: sanitizeSettings,
+      merge: (persisted, current) => ({
+        ...current,
+        ...sanitizeSettings(persisted),
+      }),
+    },
   ),
 );
