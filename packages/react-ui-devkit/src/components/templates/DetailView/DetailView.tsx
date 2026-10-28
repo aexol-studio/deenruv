@@ -438,7 +438,10 @@ const DetailTabs = ({
                           className="w-full justify-start gap-2"
                         >
                           <Trash2 size={20} />
-                          {texts?.deleteButton || t("actionsMenu.delete")}
+                          {/* Keep translated text owned by a stable element beside the icon. */}
+                          <span>
+                            {texts?.deleteButton || t("actionsMenu.delete")}
+                          </span>
                         </Button>
                       </DropdownMenuItem>
                     )}

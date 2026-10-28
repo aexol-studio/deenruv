@@ -47,7 +47,10 @@ export const ConfirmationDialog: React.FC<
           </AlertDialogTitle>
         </AlertDialogHeader>
         <AlertDialogDescription className="flex flex-col gap-4">
-          {description ? description : t("confirmationDialog.description")}
+          {/* Isolate text from the optional sibling when browser translators replace text nodes. */}
+          <span>
+            {description ? description : t("confirmationDialog.description")}
+          </span>
           {additionalElement}
         </AlertDialogDescription>
         <AlertDialogFooter className="mt-2">
