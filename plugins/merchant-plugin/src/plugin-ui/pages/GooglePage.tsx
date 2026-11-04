@@ -52,10 +52,9 @@ export const GooglePage = () => {
     null,
   );
   const [syncHistory, setSyncHistory] = useState<MerchantSyncRunSummary[]>([]);
-  const [serviceInfo, setServiceInfo] = useState({
-    productsCount: 0,
-    connectionStatus: false,
-  });
+  const [isTesting, setIsTesting] = useState(false);
+  const [diagnosticError, setDiagnosticError] = useState<string | null>(null);
+  const diagnosticRequest = useRef(0);
   const [discoveredDataSources, setDiscoveredDataSources] = useState<string[]>(
     [],
   );
@@ -109,9 +108,8 @@ export const GooglePage = () => {
     try {
       setIsLoading(true);
       setLoadError(false);
-      const [settingsData, infoData, historyData] = await Promise.all([
+      const [settingsData, historyData] = await Promise.all([
         fetchMerchantPlatformSettings({ platform: "google" }),
-        fetchMerchantPlatformInfo(),
         fetchSyncHistory({ take: 10 }),
       ]);
       const settings =
@@ -155,13 +153,7 @@ export const GooglePage = () => {
           },
         );
       setSettingsForm((prev) => ({ ...prev, ...settings }));
-      const currentDiagnostic = infoData?.getMerchantPlatformInfo?.[0];
-      setDiagnostic(currentDiagnostic ?? null);
       setSyncHistory(historyData?.getMerchantSyncHistory ?? []);
-      setServiceInfo({
-        productsCount: currentDiagnostic?.productsCount || 0,
-        connectionStatus: currentDiagnostic?.isValidConnection || false,
-      });
       setIsLoading(false);
     } catch (error) {
       console.error(error);
@@ -183,6 +175,42 @@ export const GooglePage = () => {
     setIsDiscoveringDataSources(false);
   }, [settingsForm.merchantId]);
 
+  const refreshHistory = async () => {
+    const data = await fetchSyncHistory({ take: 10 });
+    setSyncHistory(data?.getMerchantSyncHistory ?? []);
+  };
+
+  const testConnection = async () => {
+    if (isTesting) return;
+    const request = ++diagnosticRequest.current;
+    setIsTesting(true);
+    setDiagnostic(null);
+    setDiagnosticError(null);
+    try {
+      const data = await fetchMerchantPlatformInfo();
+      if (request !== diagnosticRequest.current) return;
+      const result = data?.getMerchantPlatformInfo?.[0];
+      if (!result) throw new Error(t("google.diagnostics.failed"));
+      setDiagnostic(result);
+      if (!result.isValidConnection || result.lastError) {
+        const message =
+          result.lastError?.message ?? t("google.diagnostics.failed");
+        setDiagnosticError(message);
+        toast.error(message);
+      } else {
+        toast.success(t("google.diagnostics.completed"));
+      }
+    } catch (error) {
+      if (request !== diagnosticRequest.current) return;
+      const message =
+        error instanceof Error ? error.message : t("google.diagnostics.failed");
+      setDiagnosticError(message);
+      toast.error(message);
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
   const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     try {
@@ -196,6 +224,9 @@ export const GooglePage = () => {
         },
       });
       if (saveMerchantPlatformSettings) {
+        diagnosticRequest.current += 1;
+        setDiagnostic(null);
+        setDiagnosticError(null);
         toast.success(t("common.settingsSaved"));
         refetch();
       } else {
@@ -468,14 +499,16 @@ export const GooglePage = () => {
         <div className="flex gap-2">
           <span>{t("common.connectionStatus")}</span>
           <strong>
-            {serviceInfo.connectionStatus
-              ? t("common.connected")
-              : t("common.disconnected")}
+            {diagnostic == null
+              ? t("google.diagnostics.notChecked")
+              : diagnostic.isValidConnection
+                ? t("common.connected")
+                : t("common.disconnected")}
           </strong>
         </div>
         <div className="flex gap-2">
           <span>{t("common.productsCount")}</span>
-          <span>{serviceInfo.productsCount}</span>
+          <span>{diagnostic?.productsCount ?? "—"}</span>
         </div>
         <div className="flex flex-col gap-1 text-sm">
           <h3 className="font-semibold">{t("google.diagnostics.title")}</h3>
@@ -485,21 +518,31 @@ export const GooglePage = () => {
           </span>
           <span>
             {t("google.diagnostics.dataSourceVerified")}:{" "}
-            {diagnostic?.dataSourceVerified
-              ? t("google.diagnostics.yes")
-              : t("google.diagnostics.no")}
+            {diagnostic?.dataSourceVerified == null
+              ? "—"
+              : diagnostic.dataSourceVerified
+                ? t("google.diagnostics.yes")
+                : t("google.diagnostics.no")}
           </span>
           <span>
-            {t("google.diagnostics.latency")}: {diagnostic?.latencyMs ?? 0} ms
+            {t("google.diagnostics.latency")}: {diagnostic?.latencyMs ?? "—"} ms
           </span>
           <span>
             {t("google.diagnostics.disapprovedProducts")}:{" "}
-            {diagnostic?.disapprovedProductsCount ?? 0}
+            {diagnostic?.disapprovedProductsCount ?? "—"}
           </span>
           <span>
             {t("google.diagnostics.productIssues")}:{" "}
-            {diagnostic?.issuesCount ?? 0}
+            {diagnostic?.issuesCount ?? "—"}
           </span>
+          {diagnosticError && (
+            <div
+              role="alert"
+              className="rounded border border-red-400 p-2 text-red-700"
+            >
+              {diagnosticError}
+            </div>
+          )}
           {diagnostic?.lastError ? (
             <div className="rounded border border-red-400 p-2 text-red-700">
               {diagnostic.lastError.code}: {diagnostic.lastError.message}
@@ -518,12 +561,13 @@ export const GooglePage = () => {
         <div className="mt-4 flex gap-2">
           <Button
             type="button"
-            onClick={async () => {
-              await refetch();
-              toast.success(t("google.diagnostics.completed"));
-            }}
+            disabled={isTesting}
+            aria-busy={isTesting}
+            onClick={testConnection}
           >
-            {t("google.diagnostics.test")}
+            {isTesting
+              ? t("google.diagnostics.testing")
+              : t("google.diagnostics.test")}
           </Button>
           <Button
             type="button"
@@ -531,7 +575,7 @@ export const GooglePage = () => {
               try {
                 await sendAllProducts({ platform: "google" });
                 toast.success(t("google.sync.queued"));
-                await refetch();
+                await refreshHistory();
               } catch (error) {
                 console.error(error);
                 toast.error(t("google.sync.queueFailed"));
@@ -541,24 +585,22 @@ export const GooglePage = () => {
             {t("google.sync.all")}
           </Button>
         </div>
-        {serviceInfo.connectionStatus ? (
-          <div className="mt-8">
-            <Button
-              onClick={async () => {
-                try {
-                  await removeOldItems({ platform: "google" });
-                  toast.success(t("google.sync.cleanupQueued"));
-                  refetch();
-                } catch (error) {
-                  console.error(error);
-                  toast.error(t("google.sync.cleanupQueueFailed"));
-                }
-              }}
-            >
-              {t("common.removeOldItems")}
-            </Button>
-          </div>
-        ) : null}
+        <div className="mt-8">
+          <Button
+            onClick={async () => {
+              try {
+                await removeOldItems({ platform: "google" });
+                toast.success(t("google.sync.cleanupQueued"));
+                await refreshHistory();
+              } catch (error) {
+                console.error(error);
+                toast.error(t("google.sync.cleanupQueueFailed"));
+              }
+            }}
+          >
+            {t("common.removeOldItems")}
+          </Button>
+        </div>
         <div className="mt-8 flex flex-col gap-2">
           <h3 className="font-semibold">{t("google.sync.recent")}</h3>
           {syncHistory.length === 0 ? (

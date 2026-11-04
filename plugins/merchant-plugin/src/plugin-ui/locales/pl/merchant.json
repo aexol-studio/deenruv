@@ -50,6 +50,9 @@
       "yes": "tak",
       "no": "nie",
       "test": "Sprawdź połączenie",
+      "testing": "Sprawdzanie połączenia…",
+      "notChecked": "Nie sprawdzono",
+      "failed": "Test połączenia nie powiódł się",
       "completed": "Diagnostyka połączenia zakończona"
     },
     "sync": {

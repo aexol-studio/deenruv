@@ -50,6 +50,9 @@
       "yes": "yes",
       "no": "no",
       "test": "Test connection",
+      "testing": "Testing connection…",
+      "notChecked": "Not checked",
+      "failed": "Connection test failed",
       "completed": "Connection diagnostic completed"
     },
     "sync": {

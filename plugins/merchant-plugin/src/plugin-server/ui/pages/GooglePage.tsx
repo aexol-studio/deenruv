@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   PageDetailLayout,
   useLazyQuery,
@@ -24,20 +24,18 @@ export const GooglePage = () => {
   const [fetchMerchantPlatformSettings] = useLazyQuery(
     getMerchantPlatformSettings,
   );
-  const [fetchMerchantPlatformInfo] = useLazyQuery(
-    getGoogleMerchantDiagnostic,
-  );
+  const [fetchMerchantPlatformInfo] = useLazyQuery(getGoogleMerchantDiagnostic);
   const [fetchSyncHistory] = useLazyQuery(getGoogleMerchantSyncHistory);
   const [mutate] = useMutation(saveMerchantPlatformSettings);
   const [removeOldItems] = useMutation(removeOrphanItems);
   const [sendAllProducts] = useMutation(sendAllProductsToMerchantPlatform);
-  const [diagnostic, setDiagnostic] =
-    useState<GoogleMerchantDiagnostic | null>(null);
+  const [diagnostic, setDiagnostic] = useState<GoogleMerchantDiagnostic | null>(
+    null,
+  );
   const [syncHistory, setSyncHistory] = useState<MerchantSyncRunSummary[]>([]);
-  const [serviceInfo, setServiceInfo] = useState({
-    productsCount: 0,
-    connectionStatus: false,
-  });
+  const [isTesting, setIsTesting] = useState(false);
+  const [diagnosticError, setDiagnosticError] = useState<string | null>(null);
+  const diagnosticRequest = useRef(0);
 
   const handleSelectedFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -76,9 +74,8 @@ export const GooglePage = () => {
   const refetch = async () => {
     try {
       setIsLoading(true);
-      const [settingsData, infoData, historyData] = await Promise.all([
+      const [settingsData, historyData] = await Promise.all([
         fetchMerchantPlatformSettings({ platform: "google" }),
-        fetchMerchantPlatformInfo(),
         fetchSyncHistory({ take: 10 }),
       ]);
       const settings =
@@ -122,13 +119,7 @@ export const GooglePage = () => {
           },
         );
       setSettingsForm((prev) => ({ ...prev, ...settings }));
-      const currentDiagnostic = infoData?.getMerchantPlatformInfo?.[0];
-      setDiagnostic(currentDiagnostic ?? null);
       setSyncHistory(historyData?.getMerchantSyncHistory ?? []);
-      setServiceInfo({
-        productsCount: currentDiagnostic?.productsCount || 0,
-        connectionStatus: currentDiagnostic?.isValidConnection || false,
-      });
       setIsLoading(false);
     } catch (error) {
       console.error(error);
@@ -139,6 +130,41 @@ export const GooglePage = () => {
   useEffect(() => {
     refetch();
   }, []);
+
+  const refreshHistory = async () => {
+    const data = await fetchSyncHistory({ take: 10 });
+    setSyncHistory(data?.getMerchantSyncHistory ?? []);
+  };
+
+  const testConnection = async () => {
+    if (isTesting) return;
+    const request = ++diagnosticRequest.current;
+    setIsTesting(true);
+    setDiagnostic(null);
+    setDiagnosticError(null);
+    try {
+      const data = await fetchMerchantPlatformInfo();
+      if (request !== diagnosticRequest.current) return;
+      const result = data?.getMerchantPlatformInfo?.[0];
+      if (!result) throw new Error("No connection diagnostic returned");
+      setDiagnostic(result);
+      if (!result.isValidConnection || result.lastError) {
+        const message = result.lastError?.message ?? "Connection test failed";
+        setDiagnosticError(message);
+        toast.error(message);
+      } else {
+        toast.success("Connection diagnostic completed");
+      }
+    } catch (error) {
+      if (request !== diagnosticRequest.current) return;
+      const message =
+        error instanceof Error ? error.message : "Connection test failed";
+      setDiagnosticError(message);
+      toast.error(message);
+    } finally {
+      setIsTesting(false);
+    }
+  };
 
   const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -153,6 +179,9 @@ export const GooglePage = () => {
         },
       });
       if (saveMerchantPlatformSettings) {
+        diagnosticRequest.current += 1;
+        setDiagnostic(null);
+        setDiagnosticError(null);
         toast.success("Settings saved successfully");
         refetch();
       } else {
@@ -327,24 +356,37 @@ export const GooglePage = () => {
         <div className="flex gap-2">
           <span>Connection status</span>
           <strong>
-            {serviceInfo.connectionStatus ? "Connected" : "Disconnected"}
+            {diagnostic == null
+              ? "Not checked"
+              : diagnostic.isValidConnection
+                ? "Connected"
+                : "Disconnected"}
           </strong>
         </div>
         <div className="flex gap-2">
           <span>Products count</span>
-          <span>{serviceInfo.productsCount}</span>
+          <span>{diagnostic?.productsCount ?? "—"}</span>
         </div>
         <div className="flex flex-col gap-1">
           <span>Diagnostic: {diagnostic?.connectionStatus ?? "UNKNOWN"}</span>
           <span>
             Data source verified:{" "}
-            {diagnostic?.dataSourceVerified ? "yes" : "no"}
+            {diagnostic?.dataSourceVerified == null
+              ? "—"
+              : diagnostic.dataSourceVerified
+                ? "yes"
+                : "no"}
           </span>
-          <span>Latency: {diagnostic?.latencyMs ?? 0} ms</span>
+          <span>Latency: {diagnostic?.latencyMs ?? "—"} ms</span>
           <span>
-            Disapproved products: {diagnostic?.disapprovedProductsCount ?? 0}
+            Disapproved products: {diagnostic?.disapprovedProductsCount ?? "—"}
           </span>
-          <span>Product issues: {diagnostic?.issuesCount ?? 0}</span>
+          <span>Product issues: {diagnostic?.issuesCount ?? "—"}</span>
+          {diagnosticError && (
+            <div role="alert" className="alert alert-danger">
+              {diagnosticError}
+            </div>
+          )}
           {diagnostic?.lastError ? (
             <div className="alert alert-danger">
               {diagnostic.lastError.code}: {diagnostic.lastError.message}
@@ -364,12 +406,11 @@ export const GooglePage = () => {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={async () => {
-              await refetch();
-              toast.success("Connection diagnostic completed");
-            }}
+            disabled={isTesting}
+            aria-busy={isTesting}
+            onClick={testConnection}
           >
-            Test connection
+            {isTesting ? "Testing connection…" : "Test connection"}
           </button>
           <button
             type="button"
@@ -378,7 +419,7 @@ export const GooglePage = () => {
               try {
                 await sendAllProducts({ platform: "google" });
                 toast.success("Full synchronization queued");
-                await refetch();
+                await refreshHistory();
               } catch (error) {
                 console.error(error);
                 toast.error("Failed to queue full synchronization");
@@ -388,25 +429,23 @@ export const GooglePage = () => {
             Synchronize all
           </button>
         </div>
-        {serviceInfo.connectionStatus ? (
-          <div style={{ marginTop: "12px" }}>
-            <button
-              className="btn btn-secondary"
-              onClick={async () => {
-                try {
-                  await removeOldItems({ platform: "google" });
-                  toast.success("Orphan cleanup queued");
-                  refetch();
-                } catch (error) {
-                  console.error(error);
-                  toast.error("Failed to queue orphan cleanup");
-                }
-              }}
-            >
-              Remove old items
-            </button>
-          </div>
-        ) : null}
+        <div style={{ marginTop: "12px" }}>
+          <button
+            className="btn btn-secondary"
+            onClick={async () => {
+              try {
+                await removeOldItems({ platform: "google" });
+                toast.success("Orphan cleanup queued");
+                await refreshHistory();
+              } catch (error) {
+                console.error(error);
+                toast.error("Failed to queue orphan cleanup");
+              }
+            }}
+          >
+            Remove old items
+          </button>
+        </div>
         <div className="mt-8 flex flex-col gap-2">
           <h3>Recent synchronizations</h3>
           {syncHistory.length === 0 ? (

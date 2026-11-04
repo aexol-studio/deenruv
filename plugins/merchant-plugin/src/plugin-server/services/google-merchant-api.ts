@@ -802,12 +802,15 @@ export async function diagnoseGoogleMerchantConnection(
 ): Promise<GoogleMerchantConnectionDiagnostic> {
   const startedAt = Date.now();
   const issues: GoogleMerchantProductIssue[] = [];
+  let issuesCount = 0;
   let productsCount = 0;
   let disapprovedProductsCount = 0;
+  let dataSourceVerified = false;
 
   try {
     if (dataSourcesClient) {
       await dataSourcesClient.getDataSource({ name: settings.dataSource });
+      dataSourceVerified = true;
     }
     for await (const product of client.listProductsAsync({
       parent: `accounts/${settings.accountId}`,
@@ -817,6 +820,7 @@ export async function diagnoseGoogleMerchantConnection(
       productsCount += 1;
       let isDisapproved = false;
       for (const issue of product.productStatus?.itemLevelIssues ?? []) {
+        issuesCount += 1;
         const severity =
           typeof issue.severity === "string"
             ? issue.severity
@@ -824,13 +828,14 @@ export async function diagnoseGoogleMerchantConnection(
               ? "DISAPPROVED"
               : String(issue.severity ?? "SEVERITY_UNSPECIFIED");
         if (severity === "DISAPPROVED") isDisapproved = true;
-        issues.push({
-          code: issue.code ?? "unknown",
-          description:
-            issue.description ?? issue.detail ?? "Unknown product issue",
-          offerId: product.offerId ?? "unknown",
-          severity,
-        });
+        if (issues.length < 20)
+          issues.push({
+            code: issue.code ?? "unknown",
+            description:
+              issue.description ?? issue.detail ?? "Unknown product issue",
+            offerId: product.offerId ?? "unknown",
+            severity,
+          });
       }
       if (isDisapproved) disapprovedProductsCount += 1;
     }
@@ -839,10 +844,10 @@ export async function diagnoseGoogleMerchantConnection(
     return {
       checkedAt: new Date().toISOString(),
       connectionStatus: status,
-      dataSourceVerified: false,
+      dataSourceVerified,
       disapprovedProductsCount,
       issues,
-      issuesCount: issues.length,
+      issuesCount,
       lastError,
       latencyMs: Date.now() - startedAt,
       productsCount,
@@ -852,10 +857,10 @@ export async function diagnoseGoogleMerchantConnection(
   return {
     checkedAt: new Date().toISOString(),
     connectionStatus: "CONNECTED",
-    dataSourceVerified: Boolean(dataSourcesClient),
+    dataSourceVerified,
     disapprovedProductsCount,
     issues,
-    issuesCount: issues.length,
+    issuesCount,
     latencyMs: Date.now() - startedAt,
     productsCount,
   };

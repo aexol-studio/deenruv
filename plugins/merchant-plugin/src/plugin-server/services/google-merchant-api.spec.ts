@@ -335,6 +335,92 @@ describe("Google Merchant settings", () => {
 });
 
 describe("Google Merchant connection diagnostics", () => {
+  it.each([0, 19, 20, 21, 45])(
+    "keeps at most 20 issue details while counting all %i issues",
+    async (totalIssues) => {
+      const settings = createSettings();
+      const reader: GoogleProductsReader = {
+        async *listProductsAsync() {
+          yield {
+            dataSource: "accounts/123456/dataSources/111111",
+            productStatus: {
+              itemLevelIssues: [{ code: "ignored", severity: "DISAPPROVED" }],
+            },
+          };
+          yield { dataSource: settings.dataSource, offerId: "healthy" };
+          yield {
+            dataSource: settings.dataSource,
+            offerId: "issues",
+            productStatus: {
+              itemLevelIssues: Array.from(
+                { length: totalIssues },
+                (_, index) => ({
+                  code: `issue-${index}`,
+                  severity: index === totalIssues - 1 ? 3 : 1,
+                }),
+              ),
+            },
+          };
+        },
+      };
+
+      const result = await diagnoseGoogleMerchantConnection(reader, settings);
+
+      expect(result.productsCount).toBe(2);
+      expect(result.issuesCount).toBe(totalIssues);
+      expect(result.issues).toHaveLength(Math.min(20, totalIssues));
+      expect(result.issues.map((issue) => issue.code)).toEqual(
+        Array.from(
+          { length: Math.min(20, totalIssues) },
+          (_, index) => `issue-${index}`,
+        ),
+      );
+      expect(result.disapprovedProductsCount).toBe(totalIssues > 0 ? 1 : 0);
+    },
+  );
+
+  it("preserves full partial counts and verified data source when a later page fails", async () => {
+    const settings = createSettings();
+    const reader: GoogleProductsReader = {
+      async *listProductsAsync() {
+        for (let index = 0; index < 30; index += 1) {
+          yield {
+            dataSource: settings.dataSource,
+            offerId: `product-${index}`,
+            productStatus: {
+              itemLevelIssues: [
+                { code: "first", severity: "DISAPPROVED" },
+                { code: "second", severity: 3 },
+              ],
+            },
+          };
+        }
+        throw { code: 14, details: "Later product page unavailable" };
+      },
+    };
+    const dataSources: GoogleDataSourcesReader = {
+      async getDataSource() {
+        return [{ name: settings.dataSource }];
+      },
+    };
+
+    const result = await diagnoseGoogleMerchantConnection(
+      reader,
+      settings,
+      dataSources,
+    );
+
+    expect(result).toMatchObject({
+      dataSourceVerified: true,
+      productsCount: 30,
+      disapprovedProductsCount: 30,
+      issuesCount: 60,
+      lastError: { code: "UNAVAILABLE", retryable: true },
+    });
+    expect(result.connectionStatus).not.toBe("CONNECTED");
+    expect(result.issues).toHaveLength(20);
+  });
+
   it("verifies the account with Google and reports processed product issues", async () => {
     const reader: GoogleProductsReader = {
       async *listProductsAsync() {
