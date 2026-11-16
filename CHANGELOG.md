@@ -1,3 +1,17 @@
+## <small>1.0.17-dev.45 (2026-11-16)</small>
+
+#### Features
+
+-   **mcp-plugin** Add an optional, read-only MCP integration with bounded catalog queries, channel-scoped team connections, recipient ownership and issuer tracking, manager revocation, and audited connection creation and revocation. The plugin is not enabled in applications by default.
+-   **mcp-plugin** Add OAuth authorization-code flows for predefined public clients using authenticated admin-panel consent, PKCE S256, exact resource and redirect validation, hashed credentials, rotating refresh tokens and replay protection. Dynamic client registration and client-ID metadata discovery are not supported.
+
+#### Upgrade notes
+
+-   Existing MCP installations must apply the exported `AddMcpOAuth1794820001000` migration after the initial MCP migration before enabling OAuth.
+-   This coordinated prerelease is based on `v1.0.17-dev.44`; previously released admin and Merchant fixes are not new changes in this version.
+-   Disposable PostgreSQL 16 runtime checks passed for real Deenruv bootstrap, both MCP migrations, admin/recipient sessions, OAuth HTTP flows, live permission changes and administrator deletion, and concurrent code/refresh redemption using independent database connections.
+-   Actual browser consent, public HTTPS deployment and ChatGPT interoperability remain unverified. The runtime harness used a supported scrypt password strategy; it does not verify the default native bcrypt binding.
+
 ## <small>1.0.9 (2026-02-09)</small>
 
 #### Changes

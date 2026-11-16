@@ -1,0 +1,1111 @@
+import "reflect-metadata";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { createHash } from "node:crypto";
+import { URL, URLSearchParams } from "node:url";
+import express from "express";
+import { once } from "node:events";
+import type { Server } from "node:http";
+import { request } from "node:http";
+import { DataSource, EntitySchema, IsNull } from "typeorm";
+import {
+  Administrator,
+  Channel,
+  Order,
+  Product,
+  ProductTranslation,
+  RequestContext,
+  Role,
+  User,
+} from "@deenruv/core";
+import {
+  McpActivity,
+  McpConnection,
+  McpOAuthRequest,
+  McpOAuthToken,
+} from "../../dist/plugin-server/entities.js";
+import { AddMcpOAuth1794820001000 } from "../../dist/plugin-server/oauth-migration.js";
+import { McpOAuthProvider } from "../../dist/plugin-server/oauth-provider.js";
+import { McpOAuthController } from "../../dist/plugin-server/oauth-controller.js";
+import { CreateMcpTables1794820000000 } from "../../dist/plugin-server/migration.js";
+import { McpConnectionService } from "../../dist/plugin-server/connection.service.js";
+import { McpBusinessService } from "../../dist/plugin-server/business.service.js";
+import { createMcpEndpoint } from "../../dist/plugin-server/transport.js";
+import { tokenDigest } from "../../dist/plugin-server/policy.js";
+
+// Minimal core schemas exercise the production ORM queries without bootstrapping a store.
+const coreSchemas = [
+  new EntitySchema({
+    name: "Channel",
+    target: Channel,
+    columns: { id: { type: String, primary: true }, token: { type: String } },
+  }),
+  new EntitySchema({
+    name: "Role",
+    target: Role,
+    columns: {
+      id: { type: String, primary: true },
+      permissions: { type: "simple-array" },
+    },
+    relations: {
+      channels: { type: "many-to-many", target: "Channel", joinTable: true },
+    },
+  }),
+  new EntitySchema({
+    name: "User",
+    target: User,
+    columns: {
+      id: { type: String, primary: true },
+      deletedAt: { type: Date, nullable: true },
+      verified: { type: Boolean },
+    },
+    relations: {
+      roles: { type: "many-to-many", target: "Role", joinTable: true },
+    },
+  }),
+  new EntitySchema({
+    name: "Administrator",
+    target: Administrator,
+    columns: {
+      id: { type: String, primary: true },
+      deletedAt: { type: Date, nullable: true },
+    },
+    relations: {
+      user: { type: "one-to-one", target: "User", joinColumn: true },
+    },
+  }),
+  new EntitySchema({
+    name: "Order",
+    target: Order,
+    columns: {
+      id: { type: String, primary: true },
+      code: { type: String },
+      state: { type: String },
+      currencyCode: { type: String },
+      orderPlacedAt: { type: Date },
+      active: { type: Boolean },
+      type: { type: String },
+      subTotalWithTax: { type: Number },
+      shippingWithTax: { type: Number },
+    },
+    relations: {
+      channels: { type: "many-to-many", target: "Channel", joinTable: true },
+    },
+  }),
+  new EntitySchema({
+    name: "OrderHistoryEntry",
+    columns: {
+      id: { type: String, primary: true },
+      createdAt: { type: Date },
+      type: { type: String },
+      orderId: { type: String },
+      data: { type: "simple-json" },
+    },
+  }),
+  new EntitySchema({
+    name: "Product",
+    target: Product,
+    columns: {
+      id: { type: String, primary: true },
+      deletedAt: { type: Date, nullable: true },
+      enabled: { type: Boolean },
+    },
+    relations: {
+      channels: { type: "many-to-many", target: "Channel", joinTable: true },
+      translations: {
+        type: "one-to-many",
+        target: "ProductTranslation",
+        inverseSide: "base",
+      },
+    },
+  }),
+  new EntitySchema({
+    name: "ProductTranslation",
+    target: ProductTranslation,
+    columns: {
+      id: { type: String, primary: true },
+      languageCode: { type: String },
+      name: { type: String },
+      slug: { type: String },
+      description: { type: String },
+    },
+    relations: {
+      base: { type: "many-to-one", target: "Product", joinColumn: true },
+    },
+  }),
+];
+
+describe("migrated disposable database and real Streamable HTTP SDK", () => {
+  let ds: DataSource;
+  let service: McpConnectionService;
+  let business: McpBusinessService;
+  let http: Server;
+  let base: string;
+  let token: string;
+  let connectionId: string;
+  let oauth: McpOAuthProvider;
+  const channel = new Channel({ id: "a", token: "channel-a" });
+  const ctx = new RequestContext({
+    apiType: "admin",
+    channel,
+    isAuthorized: true,
+    authorizedAsOwnerOnly: false,
+    session: {
+      id: "s",
+      token: "session",
+      expires: new Date("2099-01-01"),
+      cacheExpiry: 1,
+      user: {
+        id: "owner",
+        identifier: "admin",
+        verified: true,
+        channelPermissions: [],
+      },
+    },
+  });
+  const rpc = async (
+    method: string,
+    params?: unknown,
+    bearer = token,
+    headers: Record<string, string> = {},
+  ) => {
+    const response = await globalThis.fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bearer}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...headers,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        ...(params === undefined ? {} : { params }),
+      }),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  beforeAll(async () => {
+    ds = new DataSource({
+      type: "sqljs",
+      entities: [
+        ...coreSchemas,
+        McpConnection,
+        McpActivity,
+        McpOAuthRequest,
+        McpOAuthToken,
+      ],
+      migrations: [CreateMcpTables1794820000000, AddMcpOAuth1794820001000],
+      synchronize: false,
+    });
+    await ds.initialize();
+    expect(await ds.runMigrations()).toHaveLength(2);
+    // Explicitly create ONLY disposable in-memory fixture tables after the plugin migration.
+    await ds.synchronize();
+    await ds.getRepository(Channel).save([
+      { id: "a", token: "channel-a" },
+      { id: "b", token: "channel-b" },
+    ]);
+    await ds.getRepository(Role).save({
+      id: "role",
+      permissions: ["SuperAdmin"],
+      channels: [{ id: "a" }],
+    });
+    await ds.getRepository(User).save({
+      id: "owner",
+      verified: true,
+      deletedAt: null,
+      roles: [{ id: "role" }],
+    });
+    await ds
+      .getRepository(Administrator)
+      .save({ id: "admin", deletedAt: null, user: { id: "owner" } });
+    for (let index = 0; index < 125; index++)
+      await ds.getRepository(Order).save({
+        id: `o${index}`,
+        code: `ORDER-${index}`,
+        state: "PaymentSettled",
+        currencyCode: "PLN",
+        orderPlacedAt: new Date("2026-01-03T00:00:00Z"),
+        active: false,
+        type: "Regular",
+        subTotalWithTax: 1000,
+        shippingWithTax: 100,
+        channels: [{ id: "a" }],
+      });
+    await ds.getRepository(Order).save([
+      {
+        id: "foreign",
+        code: "FOREIGN",
+        state: "PaymentSettled",
+        currencyCode: "PLN",
+        orderPlacedAt: new Date("2026-01-03"),
+        active: false,
+        type: "Regular",
+        subTotalWithTax: 999999,
+        shippingWithTax: 0,
+        channels: [{ id: "b" }],
+      },
+      {
+        id: "eur",
+        code: "EUR",
+        state: "Shipped",
+        currencyCode: "EUR",
+        orderPlacedAt: new Date("2026-01-03"),
+        active: false,
+        type: "Regular",
+        subTotalWithTax: 500,
+        shippingWithTax: 0,
+        channels: [{ id: "a" }],
+      },
+      {
+        id: "cancelled",
+        code: "CANCELLED",
+        state: "Cancelled",
+        currencyCode: "PLN",
+        orderPlacedAt: new Date("2026-01-03"),
+        active: false,
+        type: "Regular",
+        subTotalWithTax: 999999,
+        shippingWithTax: 0,
+        channels: [{ id: "a" }],
+      },
+    ]);
+    await ds.getRepository("OrderHistoryEntry").save({
+      id: "h",
+      orderId: "o0",
+      createdAt: new Date(),
+      type: "ORDER_NOTE",
+      data: { note: "SECRET CUSTOMER NOTE" },
+    });
+    await ds.getRepository(Product).save([
+      { id: "p", enabled: true, deletedAt: null, channels: [{ id: "a" }] },
+      {
+        id: "foreign",
+        enabled: true,
+        deletedAt: null,
+        channels: [{ id: "b" }],
+      },
+    ]);
+    await ds.getRepository(ProductTranslation).save([
+      {
+        id: "t",
+        base: { id: "p" },
+        languageCode: "en",
+        name: "Apple",
+        slug: "apple",
+        description: "",
+      },
+      {
+        id: "f",
+        base: { id: "foreign" },
+        languageCode: "en",
+        name: "Apple foreign",
+        slug: "foreign",
+        description: "private",
+      },
+    ]);
+    const app = express();
+    app.use(express.json({ limit: "16kb" }));
+    http = app.listen(0, "127.0.0.1");
+    await once(http, "listening");
+    const address = http.address();
+    if (!address || typeof address === "string") throw new Error("No listener");
+    base = `http://127.0.0.1:${address.port}`;
+    const options = {
+      publicUrl: base,
+      allowedChannelIds: ["a"],
+      oauth: {
+        consentUrl: `${base}/panel/consent`,
+        clients: [
+          {
+            clientId: "chatgpt-fixture",
+            name: "ChatGPT fixture",
+            redirectUris: ["https://chatgpt.com/connector/oauth/fixture"],
+          },
+        ],
+      },
+    };
+    service = new McpConnectionService({ rawConnection: ds }, options);
+    oauth = new McpOAuthProvider({ rawConnection: ds }, service, options);
+    const controller = new McpOAuthController(oauth, options);
+    app.get("/.well-known/oauth-protected-resource/mcp", (req, res) =>
+      controller.resource(req, res),
+    );
+    app.get("/.well-known/oauth-authorization-server", (req, res) =>
+      controller.metadata(req, res),
+    );
+    app.all(
+      "/mcp/oauth/authorize",
+      (req, res) => void controller.authorization(req, res),
+    );
+    app.all(
+      "/mcp/oauth/token",
+      (req, res) => void controller.exchange(req, res),
+    );
+    app.all(
+      "/mcp/oauth/revoke",
+      (req, res) => void controller.revocation(req, res),
+    );
+    app.get(
+      "/mcp/oauth/requests/:handle",
+      (req, res, next) =>
+        void controller.consent(ctx, req.params.handle, req, res).catch(next),
+    );
+    app.post(
+      "/mcp/oauth/requests/:handle",
+      (req, res, next) =>
+        void controller
+          .decision(ctx, req.params.handle, req.body, req, res)
+          .catch(next),
+    );
+    app.use(
+      (
+        error: unknown,
+        _req: express.Request,
+        res: express.Response,
+        _next: express.NextFunction,
+      ) => {
+        void _next;
+        res.status(403).json({ error: "Denied" });
+      },
+    );
+    business = new McpBusinessService({ rawConnection: ds });
+    app.all(
+      "/mcp",
+      createMcpEndpoint(options, {
+        authenticate: (value) =>
+          value.startsWith("dmoa_")
+            ? oauth.authenticate(value)
+            : service.authenticate(value),
+        audit: (id, action, outcome) => service.audit(id, action, outcome),
+        business,
+      }),
+    );
+    app.all(
+      "/audit-failure",
+      createMcpEndpoint(options, {
+        authenticate: (value) => service.authenticate(value),
+        audit: async () => {
+          throw new Error("SECRET DATABASE INTERNALS");
+        },
+        business,
+      }),
+    );
+  }, 30000);
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await ds.getRepository(McpOAuthRequest).clear();
+    await ds.getRepository(McpOAuthToken).clear();
+    await ds.getRepository(McpConnection).clear();
+    await ds.getRepository(McpActivity).clear();
+    await ds.getRepository(User).update("owner", { deletedAt: null });
+    await ds
+      .getRepository(Role)
+      .update("role", { permissions: ["SuperAdmin"] });
+    const provisioned = await service.provision(ctx, {
+      name: "test",
+      channelId: "a",
+      scopes: ["sales:read", "orders:read", "catalog:read"],
+      expiresInDays: 30,
+    });
+    token = provisioned.token;
+    connectionId = provisioned.connection.id;
+  });
+  afterAll(async () => {
+    await new Promise<void>((resolve) => http?.close(() => resolve()));
+    await ds?.destroy();
+  });
+  it("persists a hash only and lists no hash or bearer", async () => {
+    const row = await ds
+      .getRepository(McpConnection)
+      .findOneByOrFail({ id: connectionId });
+    expect(row.tokenHash).toBe(tokenDigest(token));
+    const listed = JSON.stringify(await service.list(ctx, 0));
+    expect(listed).not.toContain(row.tokenHash);
+    expect(listed).not.toContain(token);
+  });
+  it("initializes and lists only read-only tools over actual HTTP", async () => {
+    const init = await rpc("initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1" },
+    });
+    expect(init.status).toBe(200);
+    expect(init.body.result.serverInfo.name).toBe("deenruv-readonly");
+    const listed = await rpc("tools/list");
+    expect(
+      listed.body.result.tools
+        .map((tool: { name: string }) => tool.name)
+        .sort(),
+    ).toEqual(["catalog_search", "order_lookup", "sales_summary"]);
+    expect(
+      listed.body.result.tools.every(
+        (tool: { annotations: { readOnlyHint: boolean } }) =>
+          tool.annotations.readOnlyHint,
+      ),
+    ).toBe(true);
+  });
+  it("aggregates the FULL range, separates currencies, excludes other channels/cancelled orders", async () => {
+    const result = await rpc("tools/call", {
+      name: "sales_summary",
+      arguments: { from: "2026-01-01T00:00:00Z", to: "2026-01-10T00:00:00Z" },
+    });
+    expect(result.status).toBe(200);
+    const sales = JSON.parse(result.body.result.content[0].text);
+    expect(sales.truncated).toBe(false);
+    expect(sales.groups).toEqual([
+      { currency: "EUR", state: "Shipped", orders: 1, grossMinorUnits: 500 },
+      {
+        currency: "PLN",
+        state: "PaymentSettled",
+        orders: 125,
+        grossMinorUnits: 137500,
+      },
+    ]);
+  });
+  it("isolates order and catalog channel and excludes note content", async () => {
+    expect(await business.order("a", "FOREIGN")).toEqual({ found: false });
+    const order = await business.order("a", "ORDER-0");
+    expect(JSON.stringify(order)).not.toContain("SECRET");
+    expect(order.timeline).toHaveLength(1);
+    const catalog = await business.catalog("a", { query: "apple", offset: 0 });
+    expect(catalog.items).toHaveLength(1);
+    expect(catalog.items[0].translations[0].issues).toEqual([
+      "missing_description",
+    ]);
+  });
+  it("denies authentication, origin/host escalation, arbitrary methods, writes and invalid inputs", async () => {
+    expect((await rpc("tools/list", undefined, "invalid")).status).toBe(401);
+    expect(
+      (
+        await rpc("tools/list", undefined, token, {
+          Origin: "https://evil.example",
+        })
+      ).status,
+    ).toBe(403);
+    const rejectedHost = await new Promise<number | undefined>(
+      (resolve, reject) => {
+        const req = request(
+          `${base}/mcp`,
+          { method: "POST", headers: { Host: "evil.example" } },
+          (res) => {
+            res.resume();
+            res.on("end", () => resolve(res.statusCode));
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      },
+    );
+    expect(rejectedHost).toBe(403);
+    expect(
+      (await globalThis.fetch(`${base}/mcp`, { method: "DELETE" })).status,
+    ).toBe(405);
+    expect((await rpc("graphql", { query: "mutation {}" })).status).toBe(400);
+    const write = await rpc("tools/call", {
+      name: "refund_order",
+      arguments: {},
+    });
+    expect(write.body.error ?? write.body.result?.isError).toBeTruthy();
+    const crossChannel = await rpc("tools/call", {
+      name: "order_lookup",
+      arguments: { code: "ORDER-0", channelId: "b" },
+    });
+    expect(crossChannel.body.result.isError).toBe(true);
+    const bounds = await rpc("tools/call", {
+      name: "catalog_search",
+      arguments: { query: "a", offset: 10001 },
+    });
+    expect(bounds.body.result.isError).toBe(true);
+  });
+  it("requires a live administrator, owns management and respects role downgrade immediately", async () => {
+    await expect(
+      service.provision(ctx, {
+        name: "bad",
+        channelId: "b",
+        scopes: ["sales:read"],
+        expiresInDays: 1,
+      }),
+    ).rejects.toThrow();
+    const role = await ds.getRepository(Role).findOneByOrFail({ id: "role" });
+    role.permissions = ["ReadCatalog"];
+    await ds.getRepository(Role).save(role);
+    const listed = await rpc("tools/list");
+    expect(
+      listed.body.result.tools.map((tool: { name: string }) => tool.name),
+    ).toEqual(["catalog_search"]);
+    await expect(service.management(ctx)).rejects.toThrow();
+    await ds.getRepository(User).update("owner", { deletedAt: new Date() });
+    expect((await rpc("tools/list")).status).toBe(401);
+    await ds.getRepository(User).update("owner", { deletedAt: null });
+    role.permissions = ["SuperAdmin"];
+    await ds.getRepository(Role).save(role);
+  });
+  it("fails closed on expired/revoked connections and does not audit arguments or secrets", async () => {
+    await ds
+      .getRepository(McpConnection)
+      .update(connectionId, { expiresAt: new Date(0) });
+    expect((await rpc("tools/list")).status).toBe(401);
+    await ds
+      .getRepository(McpConnection)
+      .update(connectionId, { expiresAt: new Date("2099-01-01") });
+    await service.revoke(ctx, connectionId);
+    expect((await rpc("tools/list")).status).toBe(401);
+    const audit = await ds.getRepository(McpActivity).find();
+    expect(audit.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.stringify(audit)).not.toMatch(/SECRET|ORDER-0|dmcp_/);
+    expect(
+      await ds.getRepository(McpConnection).countBy({ revokedAt: IsNull() }),
+    ).toBe(0);
+  });
+  it("sanitizes audit storage failures before SDK error serialization", async () => {
+    const response = await globalThis.fetch(`${base}/audit-failure`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "order_lookup", arguments: { code: "ORDER-0" } },
+      }),
+    });
+    const result = await response.json();
+    expect(result.result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain("Audit unavailable");
+    expect(JSON.stringify(result)).not.toContain("SECRET");
+    expect(JSON.stringify(result)).not.toContain("grossMinorUnits");
+  });
+
+  const verifier = "v".repeat(43);
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const callback = "https://chatgpt.com/connector/oauth/fixture";
+  const form = (path: string, data: Record<string, string>) =>
+    globalThis.fetch(`${base}/mcp/oauth/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: "chatgpt-fixture",
+        resource: `${base}/mcp`,
+        ...data,
+      }),
+    });
+  const begin = async (overrides: Record<string, string> = {}) => {
+    const query = new URLSearchParams({
+      client_id: "chatgpt-fixture",
+      response_type: "code",
+      redirect_uri: callback,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      scope: "catalog:read",
+      state: "client-state",
+      resource: `${base}/mcp`,
+      ...overrides,
+    });
+    return globalThis.fetch(`${base}/mcp/oauth/authorize?${query}`, {
+      redirect: "manual",
+    });
+  };
+  const grant = async (overrides: Record<string, string> = {}) => {
+    const response = await begin(overrides);
+    expect(response.status).toBe(302);
+    const target = new URL(response.headers.get("location")!);
+    const handle = target.searchParams.get("oauth_request")!;
+    const cookie = response.headers.get("set-cookie")!.split(";")[0];
+    const consentResponse = await globalThis.fetch(
+      `${base}/mcp/oauth/requests/${handle}`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(consentResponse.status).toBe(200);
+    const consent = await consentResponse.json();
+    const approve = await globalThis.fetch(
+      `${base}/mcp/oauth/requests/${handle}`,
+      {
+        method: "POST",
+        headers: {
+          Cookie: cookie,
+          Origin: base,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          approve: true,
+          csrf: consent.csrf,
+          channelId: "a",
+        }),
+      },
+    );
+    expect(approve.status).toBe(200);
+    const redirect = new URL((await approve.json()).redirect);
+    expect(redirect.origin).toBe("https://chatgpt.com");
+    expect(redirect.searchParams.get("state")).toBe("client-state");
+    return {
+      code: redirect.searchParams.get("code")!,
+      handle,
+      cookie,
+      csrf: consent.csrf as string,
+    };
+  };
+  const exchange = (code: string, overrides: Record<string, string> = {}) =>
+    form("token", {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: callback,
+      ...overrides,
+    });
+
+  it("publishes resource discovery and a meaningful OAuth challenge without unsupported capability claims", async () => {
+    const resource = await (
+      await globalThis.fetch(`${base}/.well-known/oauth-protected-resource/mcp`)
+    ).json();
+    expect(resource.resource).toBe(`${base}/mcp`);
+    const metadata = await (
+      await globalThis.fetch(`${base}/.well-known/oauth-authorization-server`)
+    ).json();
+    expect(metadata.code_challenge_methods_supported).toEqual(["S256"]);
+    expect(metadata.token_endpoint_auth_methods_supported).toEqual(["none"]);
+    expect(metadata.registration_endpoint).toBeUndefined();
+    expect(
+      metadata.authorization_response_iss_parameter_supported,
+    ).toBeUndefined();
+    const denied = await globalThis.fetch(`${base}/mcp`, { method: "POST" });
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get("www-authenticate")).toContain(
+      "oauth-protected-resource/mcp",
+    );
+  });
+  it("runs real HTTP SDK authorization, token, authenticated MCP, refresh and revoke against migrated storage", async () => {
+    const authorized = await grant();
+    const response = await exchange(authorized.code);
+    expect(response.status).toBe(200);
+    const tokens = await response.json();
+    expect(
+      (await rpc("tools/list", undefined, tokens.access_token)).status,
+    ).toBe(200);
+    expect((await exchange(authorized.code)).status).toBe(400);
+    const refreshed = await form("token", {
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+    });
+    expect(refreshed.status).toBe(200);
+    const next = await refreshed.json();
+    expect(next.refresh_token).not.toBe(tokens.refresh_token);
+    const rows = JSON.stringify(await ds.getRepository(McpOAuthToken).find());
+    expect(rows).not.toContain(tokens.access_token);
+    expect(rows).not.toContain(tokens.refresh_token);
+    expect(
+      JSON.stringify(await ds.getRepository(McpOAuthRequest).find()),
+    ).not.toContain(authorized.code);
+    const revoked = await form("revoke", { token: next.refresh_token });
+    expect(revoked.status).toBe(200);
+    expect((await rpc("tools/list", undefined, next.access_token)).status).toBe(
+      401,
+    );
+  });
+  it("rejects foreign clients, redirects, resources, PKCE downgrade, unknown scope and invalid consent bindings", async () => {
+    expect((await begin({ client_id: "attacker" })).status).toBe(400);
+    expect(
+      (await begin({ redirect_uri: "https://evil.example/callback" })).status,
+    ).toBe(400);
+    for (const override of [
+      { resource: "https://evil.example/mcp" },
+      { code_challenge_method: "plain" },
+      { scope: "orders:write" },
+      { code_challenge: "invalid" },
+    ]) {
+      const response = await begin(override);
+      expect(response.status).toBe(302);
+      expect(
+        new URL(response.headers.get("location")!).searchParams.get("error"),
+      ).toBeTruthy();
+    }
+    const response = await begin();
+    const handle = new URL(response.headers.get("location")!).searchParams.get(
+      "oauth_request",
+    )!;
+    expect(
+      (await globalThis.fetch(`${base}/mcp/oauth/requests/${handle}`)).status,
+    ).toBe(403);
+    const authorized = await grant();
+    const decision = await globalThis.fetch(
+      `${base}/mcp/oauth/requests/${authorized.handle}`,
+      {
+        method: "POST",
+        headers: {
+          Cookie: authorized.cookie,
+          Origin: "https://evil.example",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          approve: true,
+          csrf: authorized.csrf,
+          channelId: "a",
+        }),
+      },
+    );
+    expect(decision.status).toBe(403);
+    expect(
+      (
+        await exchange(authorized.code, {
+          resource: "https://evil.example/mcp",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await exchange(authorized.code, { code_verifier: "wrong".repeat(10) }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await exchange(authorized.code, {
+          redirect_uri: "https://evil.example",
+        })
+      ).status,
+    ).toBe(400);
+    expect((await exchange(authorized.code)).status).toBe(200);
+  });
+  it("revokes the grant on refresh reuse, immediately applies recipient downgrade and rejects resource mismatch", async () => {
+    const tokens = await (await exchange((await grant()).code)).json();
+    const refreshed = await (
+      await form("token", {
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+      })
+    ).json();
+    expect(
+      (
+        await form("token", {
+          grant_type: "refresh_token",
+          refresh_token: tokens.refresh_token,
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await rpc("tools/list", undefined, refreshed.access_token)).status,
+    ).toBe(401);
+    const active = await (await exchange((await grant()).code)).json();
+    await ds.getRepository(Role).update("role", { permissions: ["ReadOrder"] });
+    expect(
+      (await rpc("tools/list", undefined, active.access_token)).status,
+    ).toBe(401);
+    await ds
+      .getRepository(Role)
+      .update("role", { permissions: ["SuperAdmin"] });
+    await ds
+      .getRepository(McpOAuthToken)
+      .update(
+        { id: tokenDigest(active.access_token) },
+        { resource: "https://foreign.example/mcp" },
+      );
+    expect(
+      (await rpc("tools/list", undefined, active.access_token)).status,
+    ).toBe(401);
+  });
+  it("rolls back connection creation when audit fails but persists revocation when audit fails", async () => {
+    const before = await ds.getRepository(McpConnection).count();
+    vi.spyOn(service, "audit").mockRejectedValue(new Error("audit failed"));
+    await expect(
+      service.provision(ctx, {
+        name: "fail",
+        channelId: "a",
+        scopes: ["catalog:read"],
+        expiresInDays: 1,
+      }),
+    ).rejects.toThrow();
+    expect(await ds.getRepository(McpConnection).count()).toBe(before);
+    await expect(service.revoke(ctx, connectionId)).rejects.toThrow();
+    await expect(service.authenticate(token)).rejects.toThrow();
+  });
+  it.each(["revoked", "deleted", "permissions", "missing"])(
+    "returns invalid_grant rather than server_error for %s code and refresh grants",
+    async (reason) => {
+      const forCode = await grant();
+      const issued = await (await exchange((await grant()).code)).json();
+      const request = await ds
+        .getRepository(McpOAuthRequest)
+        .findOneByOrFail({ codeHash: tokenDigest(forCode.code) });
+      const credential = await ds
+        .getRepository(McpOAuthToken)
+        .findOneByOrFail({ id: tokenDigest(issued.refresh_token) });
+      if (reason === "revoked") {
+        await ds
+          .getRepository(McpConnection)
+          .update(request.connectionId!, { revokedAt: new Date() });
+        await ds
+          .getRepository(McpConnection)
+          .update(credential.connectionId, { revokedAt: new Date() });
+      } else if (reason === "missing") {
+        await ds.getRepository(McpConnection).delete(request.connectionId!);
+        await ds.getRepository(McpConnection).delete(credential.connectionId);
+      } else if (reason === "deleted") {
+        await ds.getRepository(User).update("owner", { deletedAt: new Date() });
+      } else {
+        await ds
+          .getRepository(Role)
+          .update("role", { permissions: ["ReadOrder"] });
+      }
+      for (const response of [
+        await exchange(forCode.code),
+        await form("token", {
+          grant_type: "refresh_token",
+          refresh_token: issued.refresh_token,
+        }),
+      ]) {
+        expect(response.status).toBe(400);
+        expect((await response.json()).error).toBe("invalid_grant");
+      }
+    },
+  );
+  it("preserves sanitized infrastructure server_error responses during code and refresh exchange", async () => {
+    const issued = await (await exchange((await grant()).code)).json();
+    const forCode = await grant();
+    vi.spyOn(service, "access").mockRejectedValue(
+      new Error("SECRET DATABASE INTERNALS"),
+    );
+    for (const response of [
+      await exchange(forCode.code),
+      await form("token", {
+        grant_type: "refresh_token",
+        refresh_token: issued.refresh_token,
+      }),
+    ]) {
+      expect(response.status).toBe(500);
+      const body = await response.json();
+      expect(body.error).toBe("server_error");
+      expect(JSON.stringify(body)).not.toContain("SECRET");
+    }
+  });
+  it("never expands a credential's minted scopes when recipient permissions are regained", async () => {
+    const authorized = await grant({ scope: "catalog:read orders:read" });
+    await ds
+      .getRepository(Role)
+      .update("role", { permissions: ["ReadCatalog"] });
+    const issued = await (await exchange(authorized.code)).json();
+    expect(issued.scope).toBe("catalog:read");
+    await ds
+      .getRepository(Role)
+      .update("role", { permissions: ["SuperAdmin"] });
+    expect((await oauth.authenticate(issued.access_token)).scopes).toEqual([
+      "catalog:read",
+    ]);
+    expect(
+      (
+        await form("token", {
+          grant_type: "refresh_token",
+          refresh_token: issued.refresh_token,
+          scope: "catalog:read orders:read",
+        })
+      ).status,
+    ).toBe(400);
+    const refreshed = await (
+      await form("token", {
+        grant_type: "refresh_token",
+        refresh_token: issued.refresh_token,
+      })
+    ).json();
+    expect(refreshed.scope).toBe("catalog:read");
+    expect((await oauth.authenticate(refreshed.access_token)).scopes).toEqual([
+      "catalog:read",
+    ]);
+  });
+  it("enforces consent CSRF, denial, expiry and one-use approval; expires codes and access tokens", async () => {
+    const response = await begin();
+    const handle = new URL(response.headers.get("location")!).searchParams.get(
+      "oauth_request",
+    )!;
+    const cookie = response.headers.get("set-cookie")!.split(";")[0];
+    const url = `${base}/mcp/oauth/requests/${handle}`;
+    const consent = await (
+      await globalThis.fetch(url, { headers: { Cookie: cookie } })
+    ).json();
+    const decision = (body: unknown, origin = base) =>
+      globalThis.fetch(url, {
+        method: "POST",
+        headers: {
+          Cookie: cookie,
+          Origin: origin,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+    expect(
+      (await decision({ approve: true, csrf: "x".repeat(64), channelId: "a" }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await decision({ approve: true, csrf: consent.csrf, channelId: "b" }))
+        .status,
+    ).toBe(403);
+    const denied = await decision({
+      approve: false,
+      csrf: consent.csrf,
+      channelId: "a",
+    });
+    expect(
+      new URL((await denied.json()).redirect).searchParams.get("error"),
+    ).toBe("access_denied");
+    expect(
+      (await decision({ approve: true, csrf: consent.csrf, channelId: "a" }))
+        .status,
+    ).toBe(403);
+    const expired = await grant();
+    await ds
+      .getRepository(McpOAuthRequest)
+      .update(
+        { codeHash: tokenDigest(expired.code) },
+        { expiresAt: new Date(0) },
+      );
+    expect((await exchange(expired.code)).status).toBe(400);
+    const active = await grant();
+    const tokens = await (await exchange(active.code)).json();
+    await ds
+      .getRepository(McpOAuthToken)
+      .update(
+        { id: tokenDigest(tokens.access_token) },
+        { expiresAt: new Date(0) },
+      );
+    expect(
+      (await rpc("tools/list", undefined, tokens.access_token)).status,
+    ).toBe(401);
+  });
+  it("issues to a selected recipient, intersects live permissions and permits a channel manager to revoke departed recipients", async () => {
+    await ds.getRepository(Role).save({
+      id: "reader",
+      permissions: ["ReadCatalog"],
+      channels: [{ id: "a" }],
+    });
+    await ds.getRepository(User).save({
+      id: "recipient",
+      verified: true,
+      deletedAt: null,
+      roles: [{ id: "reader" }],
+    });
+    await ds.getRepository(Administrator).save({
+      id: "recipient-admin",
+      deletedAt: null,
+      user: { id: "recipient" },
+    });
+    const issued = await service.provision(ctx, {
+      name: "recipient",
+      ownerUserId: "recipient",
+      channelId: "a",
+      scopes: ["catalog:read"],
+      expiresInDays: 1,
+    });
+    expect(issued.connection.ownerUserId).toBe("recipient");
+    expect(issued.connection.issuerUserId).toBe("owner");
+    expect((await service.authenticate(issued.token)).scopes).toEqual([
+      "catalog:read",
+    ]);
+    await expect(
+      service.provision(ctx, {
+        name: "escalate",
+        ownerUserId: "recipient",
+        channelId: "a",
+        scopes: ["orders:read"],
+        expiresInDays: 1,
+      }),
+    ).rejects.toThrow();
+    await ds.getRepository(User).update("recipient", { deletedAt: new Date() });
+    await expect(service.authenticate(issued.token)).rejects.toThrow();
+    expect(
+      (await service.list(ctx, 0)).some(
+        (entry) => entry.id === issued.connection.id,
+      ),
+    ).toBe(true);
+    await service.revoke(ctx, issued.connection.id);
+    expect(
+      (
+        await ds
+          .getRepository(McpConnection)
+          .findOneByOrFail({ id: issued.connection.id })
+      ).revokedAt,
+    ).not.toBeNull();
+  });
+  it("applies browse, language, enabled and completeness filters BEFORE deterministic pagination", async () => {
+    for (let i = 0; i < 25; i++) {
+      await ds.getRepository(Product).save({
+        id: `z${String(i).padStart(2, "0")}`,
+        enabled: i % 2 === 0,
+        deletedAt: null,
+        channels: [{ id: "a" }],
+      });
+      await ds.getRepository(ProductTranslation).save({
+        id: `zt${i}`,
+        base: { id: `z${String(i).padStart(2, "0")}` },
+        languageCode: "pl",
+        name: `Produkt ${i}`,
+        slug: `produkt-${i}`,
+        description: i % 2 === 0 ? "opis" : "",
+      });
+    }
+    const filtered = await business.catalog("a", {
+      query: "",
+      offset: 0,
+      language: "pl",
+      enabled: true,
+      completeness: "complete",
+    });
+    expect(filtered.items).toHaveLength(13);
+    expect(filtered.hasMore).toBe(false);
+    expect(filtered.nextOffset).toBeNull();
+    await ds.getRepository(ProductTranslation).save({
+      id: "extra-en",
+      base: { id: "z00" },
+      languageCode: "en",
+      name: "English exclusive",
+      slug: "exclusive",
+      description: "Complete",
+    });
+    expect(
+      (
+        await business.catalog("a", {
+          query: "exclusive",
+          offset: 0,
+          language: "pl",
+        })
+      ).items,
+    ).toHaveLength(0);
+    expect(
+      (
+        await business.catalog("a", {
+          query: "exclusive",
+          offset: 0,
+          language: "en",
+        })
+      ).items,
+    ).toHaveLength(1);
+    const first = await business.catalog("a", { query: "", offset: 0 });
+    expect(first.items).toHaveLength(20);
+    expect(first.hasMore).toBe(true);
+    const second = await business.catalog("a", {
+      query: "",
+      offset: first.nextOffset!,
+    });
+    expect(
+      first.items.some((entry) =>
+        second.items.some((other) => other.id === entry.id),
+      ),
+    ).toBe(false);
+    const missing = await business.catalog("a", {
+      query: "",
+      offset: 0,
+      language: "de",
+      completeness: "incomplete",
+    });
+    expect(missing.items.length).toBe(20);
+    expect(missing.items.some((entry) => entry.id === "foreign")).toBe(false);
+  });
+});

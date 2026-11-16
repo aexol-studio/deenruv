@@ -1,0 +1,89 @@
+{
+  "name": "@deenruv/mcp-plugin",
+  "version": "1.0.17-dev.45",
+  "description": "Optional, channel-scoped read-only MCP access for Deenruv",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "type": "module",
+  "files": [
+    "dist/plugin-server",
+    "dist/plugin-ui/*.js",
+    "dist/plugin-ui/*.d.ts",
+    "dist/plugin-ui/locales/*.json",
+    "README.md"
+  ],
+  "main": "./dist/plugin-server/index.js",
+  "types": "./dist/plugin-server/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/plugin-server/index.d.ts",
+      "import": "./dist/plugin-server/index.js",
+      "require": "./dist/plugin-server/index.js"
+    },
+    "./plugin-server": {
+      "types": "./dist/plugin-server/index.d.ts",
+      "import": "./dist/plugin-server/index.js",
+      "require": "./dist/plugin-server/index.js"
+    },
+    "./plugin-ui": {
+      "types": "./dist/plugin-ui/index.d.ts",
+      "import": "./dist/plugin-ui/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p src/plugin-server && node scripts/copy-server-package.mjs && tsc -p src/plugin-ui",
+    "test": "pnpm build && vitest run",
+    "lint": "eslint src"
+  },
+  "peerDependencies": {
+    "@deenruv/admin-types": "^1.0.0 || ^1.0.17-dev.0",
+    "@deenruv/core": "^1.0.0 || ^1.0.17-dev.0",
+    "@deenruv/react-ui-devkit": "^1.0.0 || ^1.0.17-dev.0",
+    "@nestjs/common": "^10.3.10",
+    "react": "^19.0.0",
+    "reflect-metadata": "^0.2.2",
+    "typeorm": "^0.3.20"
+  },
+  "peerDependenciesMeta": {
+    "@deenruv/admin-types": {
+      "optional": true
+    },
+    "@deenruv/react-ui-devkit": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "cookie-session": "^2.1.0",
+    "express": "^4.21.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@deenruv/core": "workspace:^",
+    "@deenruv/admin-types": "workspace:^",
+    "@deenruv/react-ui-devkit": "workspace:^",
+    "@nestjs/common": "^10.3.10",
+    "@nestjs/core": "^10.3.10",
+    "@nestjs/platform-express": "^10.3.10",
+    "@nestjs/testing": "^10.3.10",
+    "@types/cookie-session": "^2.0.48",
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.11.19",
+    "@types/react": "^19.2.17",
+    "express": "^4.21.2",
+    "react": "^19.2.7",
+    "reflect-metadata": "^0.2.2",
+    "sql.js": "1.10.2",
+    "typeorm": "^0.3.20",
+    "typescript": "6.0.3",
+    "vitest": "^3.0.5"
+  }
+}
