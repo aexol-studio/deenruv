@@ -1,1 +1,1 @@
-export const ADMIN_DASHBOARD_VERSION = '1.0.17-dev.47';
+export const ADMIN_DASHBOARD_VERSION = '1.0.17-dev.48';

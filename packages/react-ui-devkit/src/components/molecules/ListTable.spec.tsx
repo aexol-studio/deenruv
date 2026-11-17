@@ -1,60 +1,33 @@
-import React from "react";
+import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  type ColumnDef,
-  getCoreRowModel,
-  useReactTable,
-} from "@tanstack/react-table";
-import { describe, expect, it, vi } from "vitest";
 import type { LocationKeys } from "@/types/types.js";
+import { create, type ReactTestRenderer } from "react-test-renderer";
+import {
+  getCoreRowModel,
+  getPaginationRowModel,
+  useReactTable,
+  type ColumnDef,
+} from "@tanstack/react-table";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/components", () => ({
-  EmptyState: () => <div>Empty</div>,
-  ListViewMarker: () => null,
-  Table: ({
-    containerClassName,
-    containerProps,
-    className,
-    children,
-    ...props
-  }: React.ComponentProps<"table"> & {
-    containerClassName?: string;
-    containerProps?: React.ComponentProps<"div">;
-  }) => (
-    <div
-      className={["relative h-full w-full overflow-auto", containerClassName]
-        .filter(Boolean)
-        .join(" ")}
-      data-testid="table-scroll-container"
-      {...containerProps}
-    >
-      <table className={className} {...props}>
-        {children}
-      </table>
-    </div>
-  ),
-  TableBody: (props: React.ComponentProps<"tbody">) => <tbody {...props} />,
-  TableCaption: (props: React.ComponentProps<"caption">) => (
-    <caption {...props} />
-  ),
-  TableCell: (props: React.ComponentProps<"td">) => <td {...props} />,
-  TableHead: (props: React.ComponentProps<"th">) => <th {...props} />,
-  TableHeader: (props: React.ComponentProps<"thead">) => <thead {...props} />,
-  TableLabel: "span",
-  TableRow: ({
-    noBorder,
-    noHover,
-    ...props
-  }: React.ComponentProps<"tr"> & {
-    noBorder?: boolean;
-    noHover?: boolean;
-  }) => <tr data-no-border={noBorder} data-no-hover={noHover} {...props} />,
-}));
-
-vi.mock("@/universal_components/EmptyState.js", () => ({
-  EmptyState: () => <div>Empty</div>,
-}));
-
+vi.mock("@/components", async () => {
+  const atoms = await import("../atoms/table");
+  return {
+    ...atoms,
+    Table: (props: React.ComponentProps<typeof atoms.Table>) => (
+      <atoms.Table
+        {...props}
+        containerProps={{
+          ...props.containerProps,
+          ...{ "data-testid": "table-scroll-container" },
+        }}
+      />
+    ),
+    TableLabel: ({ children }: { children: React.ReactNode }) => children,
+    ListViewMarker: () => null,
+  };
+});
+vi.mock("@/lib", async () => import("../../lib/utils"));
 vi.mock("@/hooks/useTranslation.js", () => ({
   useTranslation: () => ({
     t: (key: string, values?: Record<string, number>) => {
@@ -68,21 +41,142 @@ vi.mock("@/hooks/useTranslation.js", () => ({
     },
   }),
 }));
-
-vi.mock("@/lib", () => ({
-  cn: (...values: Array<string | false | null | undefined>) =>
-    values.filter(Boolean).join(" "),
+vi.mock("@/universal_components/EmptyState.js", () => ({
+  EmptyState: () => null,
 }));
 
-vi.mock("lucide-react", () => ({
-  Loader2: () => <span data-testid="spinner" />,
-}));
+import { ListTable } from "./ListTable";
 
-import { ListTable } from "./ListTable.js";
+const data = Array.from({ length: 53 }, (_, index) => ({
+  id: `record-${index + 1}`,
+}));
+const columns: ColumnDef<(typeof data)[number]>[] = [
+  { accessorKey: "id", header: "Record" },
+];
+
+function Fixture({
+  pageSize,
+  pageIndex = 0,
+  selected = false,
+}: {
+  pageSize: number;
+  pageIndex?: number;
+  selected?: boolean;
+}) {
+  const table = useReactTable({
+    data,
+    columns,
+    state: {
+      pagination: { pageSize, pageIndex },
+      columnPinning: { left: ["id"] },
+      rowSelection: selected ? { "0": true } : {},
+    },
+    getCoreRowModel: getCoreRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+  });
+  return (
+    <ListTable
+      tableId="products-list-view"
+      table={table}
+      columns={columns}
+      isFiltered={false}
+      Paginate={null}
+    />
+  );
+}
+
+describe("ListTable pagination row sizing", () => {
+  let renderer: ReactTestRenderer | undefined;
+  const rowNodes: { style: { height?: string }; scrollWidth: number }[] = [];
+  let viewportHeight = 1000;
+
+  beforeEach(() => {
+    rowNodes.length = 0;
+    viewportHeight = 1000;
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  afterEach(async () => {
+    await act(async () => renderer?.unmount());
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps paginated and partial rows intrinsic while preserving pinning and selection", async () => {
+    await act(async () => {
+      renderer = create(<Fixture pageSize={10} />, {
+        createNodeMock: ({ type }) => {
+          if (type === "tr") {
+            const row = { style: {}, scrollWidth: 1200 };
+            rowNodes.push(row);
+            return row;
+          }
+          return {
+            get clientHeight() {
+              return viewportHeight;
+            },
+            scrollWidth: 900,
+            style: {},
+            closest: () => null,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+          };
+        },
+      });
+    });
+
+    for (const [pageSize, pageIndex, expectedCount, height] of [
+      [10, 0, 10, 1000],
+      [50, 0, 50, 1000],
+      [50, 0, 50, 1400],
+      [50, 0, 50, 600],
+      [10, 0, 10, 1000],
+      [50, 1, 3, 1400],
+      [3, 17, 2, 1400],
+      [1, 52, 1, 1400],
+    ]) {
+      viewportHeight = height;
+      await act(async () => {
+        renderer?.update(
+          <Fixture pageSize={pageSize} pageIndex={pageIndex} selected />,
+        );
+      });
+      const rows = renderer?.root.findByType("tbody").findAllByType("tr") ?? [];
+      expect(rows).toHaveLength(expectedCount);
+      const labels = rows.map(
+        (row) => row.findByType("td").findByType("div").props.title,
+      );
+      expect(labels).toEqual(
+        data
+          .slice(pageSize * pageIndex, pageSize * pageIndex + pageSize)
+          .map((row) => row.id),
+      );
+      // Cell content may grow a table row; the viewport must never size it.
+      expect(rowNodes.every((row) => row.style.height === undefined)).toBe(
+        true,
+      );
+      expect(
+        rows.every((row) => row.props.className.includes("h-[30px]")),
+      ).toBe(true);
+      expect(
+        rows.every(
+          (row) => row.findByType("td").props.style.position === "sticky",
+        ),
+      ).toBe(true);
+      expect(rows[0].props["data-state"]).toBe(pageIndex === 0 && "selected");
+    }
+  });
+});
 
 type Row = { id: string; name: string };
 
-const columns: ColumnDef<Row>[] = [
+const loadingColumns: ColumnDef<Row>[] = [
   {
     id: "select-id",
     header: () => <input aria-label="Select loaded rows" type="checkbox" />,
@@ -100,7 +194,7 @@ const columns: ColumnDef<Row>[] = [
 
 const ListTableFixture = ({ loading }: { loading?: boolean }) => {
   const table = useReactTable({
-    columns,
+    columns: loadingColumns,
     data: [{ id: "1", name: "Existing row" }],
     getCoreRowModel: getCoreRowModel(),
     initialState: {
@@ -113,7 +207,7 @@ const ListTableFixture = ({ loading }: { loading?: boolean }) => {
 
   return (
     <ListTable
-      columns={columns}
+      columns={loadingColumns}
       isFiltered={false}
       loading={loading}
       Paginate={<button data-testid="paginator">Next page</button>}
@@ -183,8 +277,8 @@ describe("ListTable semantics", () => {
     expect(html).toContain('role="region"');
     expect(html).toContain('aria-label="Data table"');
     expect(html).toContain('tabindex="0"');
-    expect(html).toContain(
-      '<caption class="sr-only">Scrollable data table</caption>',
+    expect(html).toMatch(
+      /<caption class="[^"]*\bsr-only\b[^"]*">Scrollable data table<\/caption>/,
     );
     expect(html).not.toContain('role="grid"');
   });

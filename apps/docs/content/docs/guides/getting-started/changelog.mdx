@@ -6,6 +6,17 @@ description: "Release history and changes for each version of Deenruv"
 {/* This page is auto-generated from the root CHANGELOG.md — do not edit manually. */}
 {/* Run: pnpm changelog:sync-docs */}
 
+## <small>1.0.17-dev.48 (2026-11-17)</small>
+
+#### Fixes
+
+-   **react-ui-devkit** Keep ListTable rows at their natural content height with a 30px CSS minimum instead of dividing the viewport height by ten. Preserve current loading, styling, pinning, selection and scrolling behavior across page-size changes and partial pages.
+-   **react-ui-devkit** Add actual-component pagination regression coverage for 10 → 50 → 10 rows, viewport changes and final pages containing three, two or one records.
+
+#### Upgrade notes
+
+-   This coordinated prerelease is based on `v1.0.17-dev.47` (`588f468b3ba7b817724f044900efa49d8aaa27fc`). All earlier MCP UX, metrics, CSS exports and loopback callback changes are preserved, not new features of this release. No API, schema or migration change is required.
+
 ## <small>1.0.17-dev.47 (2026-11-17)</small>
 
 #### Features

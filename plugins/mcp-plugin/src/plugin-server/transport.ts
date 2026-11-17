@@ -125,7 +125,7 @@ export function createMcpEndpoint(
       }
       server = new McpServer({
         name: "deenruv-readonly",
-        version: "1.0.17-dev.47",
+        version: "1.0.17-dev.48",
       });
       const call = async (
         scope: McpScope,
@@ -260,7 +260,7 @@ export function createMcpEndpoint(
               async (channel) => ({
                 channelId: channel,
                 mode: "read-only",
-                version: "1.0.17-dev.47",
+                version: "1.0.17-dev.48",
                 authentication: "scoped-bearer",
               }),
             ),

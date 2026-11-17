@@ -15,14 +15,7 @@ import {
   ListViewMarker,
   TableLabel,
 } from "@/components";
-import {
-  CSSProperties,
-  ReactNode,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { CSSProperties, ReactNode, useEffect, useRef, useState } from "react";
 import React from "react";
 import { cn } from "@/lib";
 import type { LocationKeys } from "@/types/types.js";
@@ -103,9 +96,6 @@ const getCommonClassNameStyles = <T,>(
     : "bg-card group-hover:bg-muted group-data-[state=selected]:bg-accent group-data-[state=selected]:group-hover:bg-accent";
 };
 
-const TABLE_HEADER_HEIGHT = 44;
-const MINIMUM_ROW_HEIGHT = 44;
-
 export function ListTable<TData, TValue>({
   table,
   columns,
@@ -145,22 +135,6 @@ export function ListTable<TData, TValue>({
       tableWrapperRef.current?.removeEventListener("scroll", checkScroll);
     };
   }, [rowRefs.current.length, tableWrapperRef.current]);
-
-  useLayoutEffect(() => {
-    if (rowRefs.current.length && tableWrapperRef.current) {
-      const tbodyHeight =
-        tableWrapperRef.current?.clientHeight - TABLE_HEADER_HEIGHT;
-      const rowHeight = tbodyHeight / 10;
-      const finalRowHeight =
-        rowHeight >= MINIMUM_ROW_HEIGHT ? rowHeight : MINIMUM_ROW_HEIGHT;
-
-      rowRefs.current.forEach((row) => {
-        if (row) {
-          row.style.height = `${finalRowHeight}px`;
-        }
-      });
-    }
-  }, [rows.length, rowRefs.current, table.getState().pagination.pageIndex]);
 
   useEffect(() => {
     const PADDING_X_VALUE = 64;
@@ -270,7 +244,7 @@ export function ListTable<TData, TValue>({
                   <TableRow
                     key={row.id}
                     data-state={row.getIsSelected() && "selected"}
-                    className="group border-b border-border/60 motion-safe:transition-colors motion-safe:duration-150 motion-reduce:transition-none last:border-b-0 hover:bg-muted data-[state=selected]:bg-accent"
+                    className="group h-[30px] border-b border-border/60 motion-safe:transition-colors motion-safe:duration-150 motion-reduce:transition-none last:border-b-0 hover:bg-muted data-[state=selected]:bg-accent"
                     ref={(el) => {
                       rowRefs.current[idx] = el;
                     }}

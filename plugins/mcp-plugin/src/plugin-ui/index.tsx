@@ -434,7 +434,7 @@ export function createMcpUIPlugin({ serverUrl }: McpUIOptions) {
     throw new Error("Expected server origin");
   return createDeenruvUIPlugin({
     name: "mcp-plugin",
-    version: "1.0.17-dev.47",
+    version: "1.0.17-dev.48",
     pages: [
       { path: "", element: <ConnectionsPage serverUrl={url.origin} /> },
       { path: "consent", element: <OAuthConsentPage serverUrl={url.origin} /> },
