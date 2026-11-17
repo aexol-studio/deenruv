@@ -1,8 +1,8 @@
 # Release through the GitLab tag pipeline
 
 **Deenruv publication runs in CI, not on the operator's machine.** For this
-release, prepare and verify the coordinated `1.0.17-dev.45` source commit,
-push its source branch, then push the annotated **`v1.0.17-dev.45`** Git tag.
+release, prepare and verify the coordinated `1.0.17-dev.46` source commit,
+push its source branch, then push the annotated **`v1.0.17-dev.46`** Git tag.
 Do not run a local publisher or `npm login`. Local npm authentication is not a
 release prerequisite; CI owns registry authentication.
 
@@ -13,7 +13,7 @@ The repository's `.gitlab-ci.yml` is the source of truth:
 | Evidence | Confirmed behavior |
 |---|---|
 | Lines 1–3 | Includes `ci/templates/node` → `pnpm-publish-public.yml`. |
-| Lines 50–57 | `publish` extends `.common`, uses stage `deploy`, and has version-tag rules. `v1.0.17-dev.45` matches the full-release rule at line 54. |
+| Lines 50–57 | `publish` extends `.common`, uses stage `deploy`, and has version-tag rules. `v1.0.17-dev.46` matches the full-release rule at line 54. |
 | Lines 59–65 | Resolves `PUBLISH_SCOPE`, uses CI's `NPM_AUTH_TOKEN`, runs `pnpm --if-present build`, and selects the public npm registry. |
 | Lines 66–71 | A prerelease Git tag selects `NPM_PUBLISH_TAG="--tag dev"` automatically. |
 | Lines 73–79 | For a workspace, derives `PKGS` from the Git tag and publishes the scope filter. For the unprefixed full tag, `PKGS` is empty and the filter is `"${PUBLISH_SCOPE}/*"`. |
@@ -30,25 +30,27 @@ No `.gitlab-ci.yml` change is required for the verified tag-triggered workflow.
 
 ## Candidate preparation and final local gates
 
-Work in `/tmp/opencode/deenruv-release-dev45`, based on `v1.0.17-dev.44`
-(`d273da14807d7d6f929cc11172ec448fc573c866`). Preserve the original dirty
+Work in `/tmp/opencode/deenruv-mcp-loopback-dev45`, based on `v1.0.17-dev.45`
+(`57bd1d8b33449cd79aebd7003d906b24e56dc8a2`). Preserve the original dirty
 workspace; do not reset, stash, clean, revert or overwrite it.
 
-1. Finish the reviewed team MCP + OAuth/ChatGPT implementation. Coordinate
-   root/public workspace versions at **`1.0.17-dev.45`**, including MCP and
+1. Finish only the reviewed MCP callback validation fix: exact normal HTTPS or
+   literal HTTP `127.0.0.1` / `[::1]` callbacks for predefined public clients,
+   shared backend/consent validation, documentation and regression tests.
+   HTTP `localhost`, dynamic registration and client-ID metadata discovery remain
+   unsupported. Coordinate root/public workspace versions at **`1.0.17-dev.46`**, including MCP and
    nested distributable manifests/version constants. Review lockfile consistency,
    workspace dependency substitutions in publishable artifacts, exports and
    compiled entrypoints. No automatic candidate increment.
-2. Write changelog notes against the actual dev.44 baseline:
-   `git log v1.0.17-dev.44..HEAD` plus the reviewed working diff. Existing
-   facet/order image, selector, legacy SCSS and Merchant fixes already in dev.44
-   are not new dev.45 work. Distinguish implemented features from unverified
-   external OAuth/ChatGPT integration.
+2. Write changelog notes against the actual dev.45 baseline:
+   `git log v1.0.17-dev.45..HEAD` plus the reviewed working diff. Do not relist
+   dev.45 MCP/OAuth features. Distinguish implemented callback fixes from
+   unverified actual OpenCode/ChatGPT integration.
 3. Run and record the agreed frozen-lockfile installation, affected typechecks/
    tests, full sequential build, non-fixing lint, and full release/import/type
    checks on the final candidate. Reuse passing evidence only for unchanged
    scope/revision; do not hide redundant builds or `lint:fix` inside publication.
-4. Recheck exact `1.0.17-dev.45` registry availability for **all public
+4. Recheck exact `1.0.17-dev.46` registry availability for **all public
    workspaces**, including MCP, using read-only public registry metadata.
    Authentication/network errors are not evidence of absence. If any candidate
    version exists, stop and reconcile CI/registry state; do not silently skip,
@@ -80,9 +82,9 @@ writing this runbook does not execute them.
 First inspect local and remote tags without force:
 
 ```sh
-git show-ref --verify refs/tags/v1.0.17-dev.45
+git show-ref --verify refs/tags/v1.0.17-dev.46
 git ls-remote --tags origin \
-  refs/tags/v1.0.17-dev.45 'refs/tags/v1.0.17-dev.45^{}'
+  refs/tags/v1.0.17-dev.46 'refs/tags/v1.0.17-dev.46^{}'
 ```
 
 A missing local ref is expected for a new release. For the remote check, require
@@ -99,15 +101,16 @@ git diff --cached --name-only
 ```
 
 After all gates pass, push the reviewed source branch (the isolated release
-branch is `release/1.0.17-dev.45`), then create and push its annotated tag:
+branch should be `release/1.0.17-dev.46` after the controller's Git gate), then
+create and push its annotated tag:
 
 ```sh
-git push -u origin HEAD:refs/heads/release/1.0.17-dev.45
-git tag -a v1.0.17-dev.45 "$RELEASE_COMMIT" \
-  -m "Release 1.0.17-dev.45"
-git push origin refs/tags/v1.0.17-dev.45
+git push -u origin HEAD:refs/heads/release/1.0.17-dev.46
+git tag -a v1.0.17-dev.46 "$RELEASE_COMMIT" \
+  -m "Release 1.0.17-dev.46"
+git push origin refs/tags/v1.0.17-dev.46
 git ls-remote --tags origin \
-  refs/tags/v1.0.17-dev.45 'refs/tags/v1.0.17-dev.45^{}'
+  refs/tags/v1.0.17-dev.46 'refs/tags/v1.0.17-dev.46^{}'
 ```
 
 Compare the remote annotated tag's peeled `^{}` commit to `RELEASE_COMMIT`.
@@ -127,18 +130,25 @@ prove that npm publication succeeded.**
    copying tokens into logs. Do not replace CI publication with a local login
    or local publish.
 3. After the publish job succeeds, verify every expected public package at
-   **`1.0.17-dev.45`**, its artifact integrity and `dev` dist-tag. Confirm stable
-   `latest` pointers did not advance. Check MCP explicitly, including first
-   publication/package-scope permissions. A green tag-push command or partial
+   **`1.0.17-dev.46`**, its artifact integrity and `dev` dist-tag. Confirm all
+   `latest` pointers match the preflight baseline (MCP was already `dev.45`;
+   other public packages were `1.0.16`). Check MCP explicitly, including
+   package-scope permissions. A green tag-push command or partial
    registry inventory is not whole-release success.
 4. Reuse the recorded isolated source-candidate runtime checks below; after
    publication, verify the published artifacts and run the exact-candidate create
    smoke with strict peers and the public registry. Use
-   **`@deenruv/create@1.0.17-dev.45`**, never `latest`.
+   **`@deenruv/create@1.0.17-dev.46`**, never `latest`.
 
 ### Source-candidate runtime evidence and remaining boundaries
 
-The disposable PostgreSQL 16 harness passed 12 checkpoints: real Deenruv
+The dev.46 callback source candidate passed real browser consent using a normal
+Deenruv SQL.js instance and actual IPv4/IPv6 literal loopback listeners,
+including PKCE, MCP initialize/list/call, refresh rotation and revocation.
+This was not a PostgreSQL rerun or an actual OpenCode/ChatGPT client test.
+The callback behavior is unchanged by coordinated version metadata updates.
+
+Prior dev.45 evidence: the disposable PostgreSQL 16 harness passed 12 checkpoints: real Deenruv
 bootstrap with synchronization disabled after applying both MCP migrations,
 admin/recipient logins with signed split cookies, shop-session rejection,
 recipient-owned connections and manager revocation, OAuth HTTP consent/PKCE/

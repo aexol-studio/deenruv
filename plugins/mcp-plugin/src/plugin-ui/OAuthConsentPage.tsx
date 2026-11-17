@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { isAllowedOAuthCallback } from "../../dist/plugin-server/oauth-callback-policy.js";
 import {
   Button,
   Label,
@@ -88,9 +89,9 @@ export function OAuthConsentPage({ serverUrl }: { serverUrl: string }) {
         channelId: channel || "denied",
       });
       const value = (await response.json()) as { redirect: string };
-      const target = new globalThis.URL(value.redirect);
-      if (target.protocol !== "https:" || target.username || target.password)
+      if (!isAllowedOAuthCallback(value.redirect))
         throw new Error("Invalid callback");
+      const target = new globalThis.URL(value.redirect);
       globalThis.window.location.assign(target.href);
     } catch {
       setError(true);

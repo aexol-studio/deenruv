@@ -1,5 +1,6 @@
 import { URL } from "node:url";
 import { z } from "zod";
+import { isAllowedOAuthCallback } from "./oauth-callback-policy.js";
 
 export const MCP_OPTIONS = Symbol("mcp-plugin-options");
 export interface McpPluginOptions {
@@ -84,14 +85,10 @@ export function validateOptions(options: McpPluginOptions): McpPluginOptions {
       if (ids.has(client.clientId)) throw new Error("Duplicate OAuth client");
       ids.add(client.clientId);
       for (const value of client.redirectUris) {
-        const redirect = new URL(value);
-        if (
-          redirect.protocol !== "https:" ||
-          redirect.username ||
-          redirect.password ||
-          redirect.hash
-        )
-          throw new Error("OAuth callbacks require exact HTTPS URLs");
+        if (!isAllowedOAuthCallback(value))
+          throw new Error(
+            "OAuth callbacks require exact HTTPS or literal HTTP loopback URLs",
+          );
       }
     }
   }

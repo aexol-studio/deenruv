@@ -1,3 +1,15 @@
+## <small>1.0.17-dev.46 (2026-11-17)</small>
+
+#### Fixes
+
+-   **mcp-plugin** Accept exact, predefined OAuth callback URIs using normal HTTPS or literal HTTP loopback hosts `127.0.0.1` and `[::1]`. Share callback validation between backend configuration and admin consent; reject HTTP `localhost`, non-loopback HTTP, credentials, fragments and invalid URLs.
+-   **mcp-plugin** Add callback-policy and consent regression coverage and document native loopback client configuration. Clients remain predefined public clients; dynamic registration and client-ID metadata discovery are not supported.
+
+#### Verification notes
+
+-   The callback fix passed real browser consent with a normal Deenruv SQL.js instance and literal IPv4/IPv6 loopback listeners, including PKCE, MCP initialize/list/call, refresh rotation and revocation. This is not a PostgreSQL rerun; the dev.45 PostgreSQL evidence below remains prior-release evidence.
+-   Actual OpenCode and ChatGPT integration, public HTTPS deployment and published-artifact/store installation remain unverified.
+
 ## <small>1.0.17-dev.45 (2026-11-16)</small>
 
 #### Features

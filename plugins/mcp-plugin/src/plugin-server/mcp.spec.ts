@@ -329,7 +329,11 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
           {
             clientId: "chatgpt-fixture",
             name: "ChatGPT fixture",
-            redirectUris: ["https://chatgpt.com/connector/oauth/fixture"],
+            redirectUris: [
+              "https://chatgpt.com/connector/oauth/fixture",
+              "http://127.0.0.1:19876/callback?registered=1",
+              "http://[::1]:19876/callback?registered=1",
+            ],
           },
         ],
       },
@@ -648,7 +652,9 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
     );
     expect(approve.status).toBe(200);
     const redirect = new URL((await approve.json()).redirect);
-    expect(redirect.origin).toBe("https://chatgpt.com");
+    expect(redirect.origin).toBe(
+      new URL(overrides.redirect_uri ?? callback).origin,
+    );
     expect(redirect.searchParams.get("state")).toBe("client-state");
     return {
       code: redirect.searchParams.get("code")!,
@@ -713,6 +719,45 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
     expect((await rpc("tools/list", undefined, next.access_token)).status).toBe(
       401,
     );
+  });
+  it.each(["127.0.0.1", "[::1]"])(
+    "exchanges a public PKCE grant for an exact HTTP %s callback",
+    async (host) => {
+      const redirect = `http://${host}:19876/callback?registered=1`;
+      const authorized = await grant({ redirect_uri: redirect });
+      const response = await exchange(authorized.code, {
+        redirect_uri: redirect,
+      });
+      expect(response.status).toBe(200);
+      const tokens = await response.json();
+      expect(
+        (await rpc("tools/list", undefined, tokens.access_token)).status,
+      ).toBe(200);
+    },
+  );
+  it("does not relax loopback client, host, port, path or existing query matching", async () => {
+    const redirect = "http://127.0.0.1:19876/callback?registered=1";
+    expect(
+      (await begin({ client_id: "unknown", redirect_uri: redirect })).status,
+    ).toBe(400);
+    for (const changed of [
+      "http://localhost:19876/callback?registered=1",
+      "http://127.0.0.2:19876/callback?registered=1",
+      "http://127.0.0.1:19877/callback?registered=1",
+      "http://127.0.0.1:19876/other?registered=1",
+      "http://127.0.0.1:19876/callback?registered=2",
+      "http://127.0.0.1:19876/callback",
+      "http://127.1:19876/callback?registered=1",
+    ]) {
+      expect((await begin({ redirect_uri: changed })).status).toBe(400);
+      const authorized = await grant({ redirect_uri: redirect });
+      expect(
+        (await exchange(authorized.code, { redirect_uri: changed })).status,
+      ).toBe(400);
+      expect(
+        (await exchange(authorized.code, { redirect_uri: redirect })).status,
+      ).toBe(200);
+    }
   });
   it("rejects foreign clients, redirects, resources, PKCE downgrade, unknown scope and invalid consent bindings", async () => {
     expect((await begin({ client_id: "attacker" })).status).toBe(400);

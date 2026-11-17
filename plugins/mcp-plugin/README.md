@@ -144,6 +144,56 @@ those capabilities. Current ChatGPT documentation supports predefined clients,
 although CIMD is preferred where available. Do not choose DCR/CIMD in the connector.
 OIDC email/domain workspace restrictions and ID-token login hints are not implemented.
 
+### OpenCode V2 (pre-registered public client)
+
+Register a separate client in the existing server `oauth.clients` list:
+
+```ts
+{
+  clientId: "opencode-local",
+  name: "OpenCode",
+  redirectUris: ["http://127.0.0.1:19876/callback"],
+}
+```
+
+Keep the existing HTTPS `publicUrl`, same-host panel/API configuration and
+`consentUrl`. In your OpenCode V2 config, use the matching public client ID:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "shop": {
+        "type": "remote",
+        "url": "https://shop.example/mcp",
+        "oauth": {
+          "client_id": "opencode-local",
+          "callback_port": 19876,
+          "redirect_uri": "http://127.0.0.1:19876/callback",
+          "scope": "catalog:read"
+        }
+      }
+    }
+  }
+}
+```
+
+Do **not** set `client_secret`: this is a pre-registered public PKCE S256 client,
+not DCR/CIMD. See [OpenCode pre-registered clients](https://opencode.ai/docs/mcp-servers#pre-registered-clients).
+Callbacks normally require HTTPS. The only HTTP exceptions are literal
+`127.0.0.1` and `[::1]` (for example `http://[::1]:19876/callback`); register the
+exact URI actually used by the client. `localhost`, alternate IP spellings,
+public/LAN HTTP hosts, userinfo and fragments are unsupported. There are no
+wildcards or automatic loopback-port exceptions: host, port, path and existing
+query must match the registered string at authorization and code exchange.
+OAuth adds code/error and state parameters only to the final browser callback.
+This does not weaken HTTPS requirements for the deployed API or panel.
+
+Automated protocol/browser checks are not proof of a live OpenCode connection.
+An actual OpenCode authentication session has not been tested here.
+Verify normal Deenruv login → consent → loopback callback → tool call → refresh →
+revoke with your actual OpenCode installation before deployment.
+
 Discovery:
 
 - `GET /.well-known/oauth-protected-resource/mcp`
