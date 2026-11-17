@@ -1,11 +1,30 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   Order,
+  OrderLine,
   Product,
   ProductTranslation,
   TransactionalConnection,
 } from "@deenruv/core";
-import { salesRange, type CatalogInput } from "./policy.js";
+import {
+  salesRange,
+  topProductsSchema,
+  catalogQualitySchema,
+  type CatalogInput,
+} from "./policy.js";
+import type { z } from "zod";
+
+function safeCount(value: unknown): number {
+  const result = Number(value);
+  if (!Number.isSafeInteger(result))
+    throw new Error("Aggregate exceeds safe numeric range");
+  return result;
+}
+
+function percentChange(current: number, previous: number): number | null {
+  if (previous === 0) return null;
+  return Math.round(((current - previous) / Math.abs(previous)) * 10000) / 100;
+}
 
 export const salesStates = [
   "PaymentSettled",
@@ -50,6 +69,81 @@ export class McpBusinessService {
 
   async sales(channelId: string, input: { from: string; to: string }) {
     const { start, end } = salesRange(input);
+    const previousStart = new Date(
+      start.getTime() - (end.getTime() - start.getTime()),
+    );
+    const groups = await this.salesGroups(channelId, start, end);
+    const previousGroups = await this.salesGroups(
+      channelId,
+      previousStart,
+      start,
+    );
+    const totals = (values: typeof groups, currency: string) => {
+      const selected = values.filter((group) => group.currency === currency);
+      const orders = safeCount(
+        selected.reduce((sum, group) => sum + group.orders, 0),
+      );
+      const grossMinorUnits = safeCount(
+        selected.reduce((sum, group) => sum + group.grossMinorUnits, 0),
+      );
+      return {
+        orders,
+        grossMinorUnits,
+        averageOrderValueMinorUnits: orders
+          ? Math.round(grossMinorUnits / orders)
+          : null,
+      };
+    };
+    return {
+      from: start.toISOString(),
+      toExclusive: end.toISOString(),
+      timezone: "UTC",
+      definition:
+        "Placed inactive Regular orders in the listed CURRENT states; gross with tax and shipping, not net revenue. Refunds/returns are not subtracted. Currency minor units; currencies are never combined.",
+      includedStates: salesStates,
+      truncated: false,
+      groups,
+      comparison: {
+        from: previousStart.toISOString(),
+        toExclusive: start.toISOString(),
+        definition:
+          "Immediately preceding equal-duration period; same current-state filters. AOV rounded to nearest minor unit. No orders => AOV null. Percentage changes rounded to two decimals; zero baseline => null, not infinite growth.",
+      },
+      summary: [
+        ...new Set(
+          [...groups, ...previousGroups].map((group) => group.currency),
+        ),
+      ]
+        .sort()
+        .map((currency) => {
+          const current = totals(groups, currency);
+          const previous = totals(previousGroups, currency);
+          return {
+            currency,
+            ...current,
+            previous,
+            changePercent: {
+              orders: percentChange(current.orders, previous.orders),
+              gross: percentChange(
+                current.grossMinorUnits,
+                previous.grossMinorUnits,
+              ),
+              averageOrderValue:
+                current.averageOrderValueMinorUnits === null ||
+                previous.averageOrderValueMinorUnits === null
+                  ? null
+                  : percentChange(
+                      current.averageOrderValueMinorUnits,
+                      previous.averageOrderValueMinorUnits,
+                    ),
+            },
+          };
+        }),
+      noOrders: groups.length === 0,
+    };
+  }
+
+  private async salesGroups(channelId: string, start: Date, end: Date) {
     const rows = await this.db.rawConnection
       .getRepository(Order)
       .createQueryBuilder("o")
@@ -79,15 +173,149 @@ export class McpBusinessService {
         count: string;
         gross: string;
       }>();
+    return aggregateSales(rows);
+  }
+
+  async topProducts(
+    channelId: string,
+    input: z.infer<typeof topProductsSchema>,
+  ) {
+    const parsed = topProductsSchema.parse(input);
+    const { start, end } = salesRange({ from: parsed.from, to: parsed.to });
+    const rows = await this.db.rawConnection
+      .getRepository(OrderLine)
+      .createQueryBuilder("line")
+      .withDeleted()
+      .innerJoin("line.order", "o")
+      .innerJoin("o.channels", "channel", "channel.id = :channelId", {
+        channelId,
+      })
+      .innerJoin("line.productVariant", "variant")
+      .select("variant.productId", "productId")
+      .addSelect("SUM(line.orderPlacedQuantity)", "units")
+      .addSelect("COUNT(DISTINCT o.id)", "orders")
+      .where("o.orderPlacedAt >= :start AND o.orderPlacedAt < :end", {
+        start,
+        end,
+      })
+      .andWhere("o.active = :active AND o.type = :type", {
+        active: false,
+        type: "Regular",
+      })
+      .andWhere("o.state IN (:...states)", { states: salesStates })
+      .andWhere("o.currencyCode = :currency", { currency: parsed.currency })
+      .groupBy("variant.productId")
+      .having("SUM(line.orderPlacedQuantity) > 0")
+      .orderBy("SUM(line.orderPlacedQuantity)", "DESC")
+      .addOrderBy("variant.productId", "ASC")
+      .limit(parsed.limit + 1)
+      .getRawMany<{
+        productId: string | number;
+        units: string;
+        orders: string;
+      }>();
     return {
       from: start.toISOString(),
       toExclusive: end.toISOString(),
       timezone: "UTC",
-      definition:
-        "Placed inactive Regular orders in the listed CURRENT states; gross with tax and shipping, not net revenue. Refunds/returns are not subtracted. Currency minor units; currencies are never combined.",
+      currency: parsed.currency,
       includedStates: salesStates,
+      definition:
+        "Products ranked by SUM(orderPlacedQuantity), the original quantity at placement, across variants on matching inactive Regular orders in CURRENT included states. Not net, uncancelled or fulfilled units; refunds/returns are not subtracted. No item revenue or shipping allocation. Product IDs only: no catalog names are exposed by ReadOrder.",
+      items: rows.slice(0, parsed.limit).map((row) => ({
+        productId: String(row.productId),
+        orderedUnits: safeCount(row.units),
+        orders: safeCount(row.orders),
+      })),
+      hasMore: rows.length > parsed.limit,
+    };
+  }
+
+  async catalogQuality(
+    channelId: string,
+    input: z.infer<typeof catalogQualitySchema>,
+  ) {
+    const { languages } = catalogQualitySchema.parse(input);
+    const base = () =>
+      this.db.rawConnection
+        .getRepository(Product)
+        .createQueryBuilder("p")
+        .innerJoin("p.channels", "channel", "channel.id = :channelId", {
+          channelId,
+        })
+        .where("p.deletedAt IS NULL");
+    const totals = await base()
+      .select("COUNT(DISTINCT p.id)", "total")
+      .addSelect(
+        "COUNT(DISTINCT CASE WHEN p.enabled = :enabled THEN p.id END)",
+        "enabled",
+      )
+      .setParameter("enabled", true)
+      .getRawOne<{ total: string; enabled: string }>();
+    const total = safeCount(totals?.total ?? 0);
+    const enabled = safeCount(totals?.enabled ?? 0);
+    const translations = [];
+    for (const language of [...new Set(languages)]) {
+      const query = base();
+      const exists = (condition?: string) => {
+        const sub = query
+          .subQuery()
+          .select("1")
+          .from(ProductTranslation, "t")
+          .where("t.base = p.id")
+          .andWhere("t.languageCode = :language");
+        if (condition) sub.andWhere(condition);
+        return `EXISTS ${sub.getQuery()}`;
+      };
+      const blank = (field: string) =>
+        `(t.${field} IS NULL OR TRIM(t.${field}) = '')`;
+      const noTranslation = `NOT ${exists()}`;
+      const missing = (field: string) =>
+        `(${noTranslation} OR ${exists(blank(field))})`;
+      const incomplete = `(${noTranslation} OR ${exists(["name", "slug", "description"].map(blank).join(" OR "))})`;
+      query.select(
+        `COUNT(DISTINCT CASE WHEN ${noTranslation} THEN p.id END)`,
+        "missingTranslation",
+      );
+      for (const field of ["name", "slug", "description"])
+        query.addSelect(
+          `COUNT(DISTINCT CASE WHEN ${missing(field)} THEN p.id END)`,
+          field,
+        );
+      const row = await query
+        .addSelect(
+          `COUNT(DISTINCT CASE WHEN ${incomplete} THEN p.id END)`,
+          "incomplete",
+        )
+        .setParameter("language", language)
+        .getRawOne<{
+          missingTranslation: string;
+          name: string;
+          slug: string;
+          description: string;
+          incomplete: string;
+        }>();
+      const count = safeCount(row?.incomplete ?? 0);
+      translations.push({
+        language,
+        missingTranslation: safeCount(row?.missingTranslation ?? 0),
+        missingName: safeCount(row?.name ?? 0),
+        missingSlug: safeCount(row?.slug ?? 0),
+        missingDescription: safeCount(row?.description ?? 0),
+        incomplete: count,
+        complete: total - count,
+      });
+    }
+    return {
+      total,
+      enabled,
+      disabled: total - enabled,
+      translations,
+      coverage:
+        "All non-deleted products assigned to this channel, including disabled products.",
+      definition:
+        "Distinct product counts per explicitly requested language. Missing translation also counts as missing name, slug and description. NULL or SQL TRIM-empty fields are missing; HTML-only descriptions such as <p></p> are present. Duplicate translations are conservative: any blank row marks that field incomplete. Presence checks only, not translation correctness or SEO quality.",
       truncated: false,
-      groups: aggregateSales(rows),
     };
   }
 

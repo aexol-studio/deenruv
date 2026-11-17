@@ -10,6 +10,8 @@ import {
   RequestBudget,
   salesSchema,
   catalogSchema,
+  topProductsSchema,
+  catalogQualitySchema,
   type McpScope,
 } from "./policy.js";
 import type { McpPluginOptions } from "./options.js";
@@ -21,7 +23,10 @@ export interface McpTransportDependencies {
     action: string,
     outcome: "ok" | "denied" | "error",
   ): Promise<void>;
-  business: Pick<McpBusinessService, "sales" | "order" | "catalog">;
+  business: Pick<
+    McpBusinessService,
+    "sales" | "order" | "catalog" | "topProducts" | "catalogQuality"
+  >;
 }
 const allowedMethods = new Set([
   "initialize",
@@ -120,7 +125,7 @@ export function createMcpEndpoint(
       }
       server = new McpServer({
         name: "deenruv-readonly",
-        version: "1.0.17-dev.46",
+        version: "1.0.17-dev.47",
       });
       const call = async (
         scope: McpScope,
@@ -174,13 +179,27 @@ export function createMcpEndpoint(
           "sales_summary",
           {
             description:
-              "Full-range gross booked sales, grouped by currency and current state. Max 31 days; UTC [from,to). Not net revenue.",
+              "Gross sales, order counts, rounded AOV and equal-duration previous-period comparison, per currency and current state. Max 31 days; UTC [from,to). Not net revenue.",
             annotations,
             inputSchema: z.object(salesSchema).strict(),
           },
           (input) =>
             call("sales:read", "sales_summary", (channel) =>
               deps.business.sales(channel, input),
+            ),
+        );
+      if (access.scopes.includes("sales:read"))
+        server.registerTool(
+          "top_products",
+          {
+            description:
+              "Top 1–20 product IDs by original units at order placement for one currency. Same sales date/state filters. Not net fulfilled units or revenue; no catalog names.",
+            annotations,
+            inputSchema: topProductsSchema,
+          },
+          (input) =>
+            call("sales:read", "top_products", (channel) =>
+              deps.business.topProducts(channel, input),
             ),
         );
       if (access.scopes.includes("orders:read"))
@@ -195,6 +214,20 @@ export function createMcpEndpoint(
           (input) =>
             call("orders:read", "order_lookup", (channel) =>
               deps.business.order(channel, input.code),
+            ),
+        );
+      if (access.scopes.includes("catalog:read"))
+        server.registerTool(
+          "catalog_quality",
+          {
+            description:
+              "Full-channel product counts and translation field presence, including disabled products, excluding deleted products. Explicit 1–5 languages. SQL aggregates, not paginated samples; not SEO validation.",
+            annotations,
+            inputSchema: catalogQualitySchema,
+          },
+          (input) =>
+            call("catalog:read", "catalog_quality", (channel) =>
+              deps.business.catalogQuality(channel, input),
             ),
         );
       if (access.scopes.includes("catalog:read"))
@@ -227,7 +260,7 @@ export function createMcpEndpoint(
               async (channel) => ({
                 channelId: channel,
                 mode: "read-only",
-                version: "1.0.17-dev.46",
+                version: "1.0.17-dev.47",
                 authentication: "scoped-bearer",
               }),
             ),

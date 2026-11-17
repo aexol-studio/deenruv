@@ -6,8 +6,12 @@ import {
   ForbiddenException,
   UnauthorizedException,
 } from "@nestjs/common";
-import { TransactionalConnection, RequestContext } from "@deenruv/core";
-import { IsNull, type EntityManager } from "typeorm";
+import {
+  Channel,
+  TransactionalConnection,
+  RequestContext,
+} from "@deenruv/core";
+import { In, IsNull, type EntityManager } from "typeorm";
 import type { Request, Response } from "express";
 import type {
   OAuthServerProvider,
@@ -161,23 +165,34 @@ export class McpOAuthProvider implements OAuthServerProvider {
     if (claimed.ownerUserId !== String(ctx.activeUserId))
       throw new ForbiddenException();
     const owner = await this.connections.owner(String(ctx.activeUserId));
+    const channelIds = this.options.allowedChannelIds.filter(
+      (channelId) =>
+        effectiveScopes(
+          {
+            channelId,
+            scopes: row.data.scopes,
+            expiresAt: row.expiresAt,
+            revokedAt: null,
+          },
+          owner,
+          this.options.allowedChannelIds,
+        ).length === row.data.scopes.length,
+    );
+    const channels = channelIds.length
+      ? await this.db.rawConnection.getRepository(Channel).find({
+          where: { id: In(channelIds) },
+          select: { id: true, code: true },
+        })
+      : [];
     return {
       client: this.clientsStore.getClient(row.data.clientId)?.client_name,
       scopes: row.data.scopes,
       csrf: tokenDigest(`${cookie(req, row.id)}:${handle}`),
-      channelIds: this.options.allowedChannelIds.filter(
-        (channelId) =>
-          effectiveScopes(
-            {
-              channelId,
-              scopes: row.data.scopes,
-              expiresAt: row.expiresAt,
-              revokedAt: null,
-            },
-            owner,
-            this.options.allowedChannelIds,
-          ).length === row.data.scopes.length,
-      ),
+      channelIds,
+      channels: channels.map(({ id, code }) => ({
+        id: String(id),
+        name: code,
+      })),
     };
   }
 

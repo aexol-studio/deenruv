@@ -19,7 +19,11 @@ pnpm add @deenruv/mcp-plugin @deenruv/react-ui-devkit @deenruv/admin-types react
 In **your shop's** Deenruv server config:
 
 ```ts
-import { McpPlugin, CreateMcpTables1794820000000, AddMcpOAuth1794820001000 } from "@deenruv/mcp-plugin";
+import {
+  McpPlugin,
+  CreateMcpTables1794820000000,
+  AddMcpOAuth1794820001000,
+} from "@deenruv/mcp-plugin";
 
 export const config = {
   // ...existing config
@@ -123,11 +127,15 @@ McpPlugin.init({
   adminOrigins: ["https://shop.example"],
   oauth: {
     consentUrl: "https://shop.example/admin-ui/extensions/mcp-plugin/consent",
-    clients: [{
-      clientId: "your-pre-registered-public-client-id",
-      name: "ChatGPT",
-      redirectUris: ["https://chatgpt.com/connector/oauth/REPLACE_WITH_EXACT_CALLBACK_ID"],
-    }],
+    clients: [
+      {
+        clientId: "your-pre-registered-public-client-id",
+        name: "ChatGPT",
+        redirectUris: [
+          "https://chatgpt.com/connector/oauth/REPLACE_WITH_EXACT_CALLBACK_ID",
+        ],
+      },
+    ],
   },
 });
 ```
@@ -327,6 +335,74 @@ There are no product/order writes, refunds, arbitrary GraphQL, SQL or shell tool
   `/mcp/connections/:id/activity?offset=0`.
 
 ## Verification
+
+### Consent styling and least-privilege analytics
+
+The panel uses Tailwind v4. Import both stylesheets from the **same CSS entry**
+processed by the panel's Tailwind plugin (not separate JavaScript CSS imports):
+
+```css
+@import "@deenruv/admin-dashboard/dist/index.css";
+@import "@deenruv/mcp-plugin/plugin-ui/styles.css";
+```
+
+The second import registers this package's emitted UI files as Tailwind sources.
+Without it, installed packages are not automatically scanned and the consent
+layout's utilities may be missing. The consent card uses the panel's light/dark
+theme, named eligible channels, distinct localized scope labels and explanations,
+and primary approval / secondary denial. Unknown/expired/unavailable requests
+share an honest recovery message; the UI does not pretend to know the cause.
+Channel display metadata contains only IDs already eligible for all requested
+scopes plus their channel names (`Channel.code`), never channel tokens.
+
+New read-only metrics use existing scopes, with live permission checks:
+
+| Tool              | Scope / minimum account permission            | Definition                                                                                                                                            |
+| ----------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sales_summary`   | `sales:read` / `ReadOrder` in the channel     | Existing `groups` unchanged; `summary` adds per-currency order count, gross and AOV, previous values and percentage changes.                          |
+| `top_products`    | `sales:read` / `ReadOrder` in the channel     | Explicit currency; 1–20 product IDs ranked by original ordered units across variants. No catalog text or revenue allocation.                          |
+| `catalog_quality` | `catalog:read` / `ReadCatalog` in the channel | All non-deleted products, including disabled; total/enabled/disabled and distinct-product completeness counts per 1–5 explicitly requested languages. |
+
+Sales dates are UTC `[from,to)`, positive and at most 31 days, not automatically
+calendar-day aligned. Comparison is the immediately preceding **equal duration**.
+Only inactive Regular orders in the existing listed **current** states count.
+Gross includes tax and shipping, not profit/net revenue; refunds/returns are not
+subtracted. Never combine currencies. AOV is gross / orders rounded to the nearest
+minor unit; no orders means `null`. Percentage changes are rounded to two decimals,
+and a zero baseline means `null`, not infinite or fabricated growth. A currency
+appearing only in the prior period has current zero counts/gross and null AOV.
+If neither period contains orders, `summary` is empty and `noOrders` is true:
+there is no invented currency or growth.
+
+`top_products` uses persisted `OrderLine.orderPlacedQuantity`, **not** the current
+quantity (which may change after cancellation). It is not net fulfilled units.
+Products with soft-deleted variants can still contribute historical order lines;
+hard-deleted lines cannot be reconstructed. Shipping is not allocated to products.
+Only product IDs are returned because core order lines have no product-name
+snapshot; resolving current names requires separate authorized catalog access.
+
+`catalog_quality` counts full SQL aggregates, not the first search page.
+Missing translations also count as missing name/slug/description. Missing means
+NULL or SQL `TRIM`-empty text; HTML-only descriptions such as `<p></p>` count as
+present. Duplicate rows cannot multiply counts: any blank relevant translation
+marks the product incomplete. These are field-presence checks, **not** SEO audits,
+translation quality, inventory or pricing checks. Concurrent edits are not a
+cross-query snapshot.
+
+Example inputs:
+
+```json
+{"name":"sales_summary","arguments":{"from":"2026-01-01T00:00:00Z","to":"2026-01-08T00:00:00Z"}}
+{"name":"top_products","arguments":{"from":"2026-01-01T00:00:00Z","to":"2026-01-08T00:00:00Z","currency":"PLN","limit":10}}
+{"name":"catalog_quality","arguments":{"languages":["pl","en"]}}
+```
+
+An administrator must explicitly authorize these scopes for the recipient's
+**own** account and channel. This does not change any account permissions.
+A catalog-only credential remains catalog-only; sales does not require
+SuperAdmin, diagnostics or `orders:read`. Do not share a SuperAdmin session.
+No client shop statistics have been measured by implementing these tools.
+Example and disposable-test data are not facts about a customer's store.
 
 ```sh
 pnpm --filter @deenruv/mcp-plugin test  # builds server/UI, unit + real HTTP tests

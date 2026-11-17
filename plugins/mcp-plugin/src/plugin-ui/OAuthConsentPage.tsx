@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useState } from "react";
 import { isAllowedOAuthCallback } from "../../dist/plugin-server/oauth-callback-policy.js";
 import {
   Button,
+  Card,
+  CardContent,
   Label,
+  Spinner,
   useSettings,
   useTranslation,
 } from "@deenruv/react-ui-devkit";
@@ -12,7 +15,14 @@ interface Consent {
   scopes: string[];
   csrf: string;
   channelIds: string[];
+  channels?: { id: string; name: string }[];
 }
+export const scopeKeys: Record<string, string> = {
+  "sales:read": "sales",
+  "orders:read": "orders",
+  "catalog:read": "catalog",
+  "diagnostics:read": "diagnostics",
+};
 export function OAuthConsentPage({ serverUrl }: { serverUrl: string }) {
   const { t } = useTranslation("mcp-plugin");
   const token = useSettings((state) => state.token);
@@ -79,7 +89,7 @@ export function OAuthConsentPage({ serverUrl }: { serverUrl: string }) {
     };
   }, [api]);
   const decide = async (approve: boolean) => {
-    if (!consent) return;
+    if (!consent || busy) return;
     setBusy(true);
     setError(false);
     try {
@@ -99,45 +109,144 @@ export function OAuthConsentPage({ serverUrl }: { serverUrl: string }) {
     }
   };
   return (
-    <section className="space-y-4 p-6">
-      <h1 className="text-2xl font-bold">{t("oauthConsent")}</h1>
-      <p>{t("oauthWarning")}</p>
-      {error && <p role="alert">{t("error")}</p>}
-      {!consent && !error && <p role="status">{t("loading")}</p>}
-      {consent && (
-        <>
-          <h2>{consent.client}</h2>
-          <ul>
-            {consent.scopes.map((scope) => (
-              <li key={scope}>{t(scope)}</li>
-            ))}
-          </ul>
-          <Label htmlFor="oauth-channel">{t("channel")}</Label>
-          <select
-            id="oauth-channel"
-            value={channel}
-            onChange={(event) => setChannel(event.target.value)}
+    <section
+      aria-labelledby="oauth-title"
+      className="mx-auto flex min-h-full w-full max-w-[42rem] items-center px-4 py-8 sm:px-6 sm:py-12"
+    >
+      <Card className="w-full overflow-hidden shadow-sm">
+        <div className="border-b bg-muted/40 px-6 py-6 sm:px-8">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+            Deenruv · OAuth
+          </p>
+          <h1
+            id="oauth-title"
+            className="text-2xl font-semibold tracking-tight"
           >
-            {consent.channelIds.map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
-          </select>
-          {!channel && <p role="alert">{t("oauthNoChannel")}</p>}
-          <div className="flex gap-3">
-            <Button
-              disabled={busy || !channel}
-              onClick={() => void decide(true)}
+            {t("oauthConsent")}
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            {t("oauthIntro")}
+          </p>
+        </div>
+        <CardContent className="space-y-6 p-6 sm:p-8" aria-busy={busy}>
+          {error && (
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
             >
-              {t("approve")}
-            </Button>
-            <Button disabled={busy} onClick={() => void decide(false)}>
-              {t("deny")}
-            </Button>
-          </div>
-        </>
-      )}
+              {t(consent ? "oauthSubmitError" : "oauthRequestError")}
+            </p>
+          )}
+          {!consent && !error && (
+            <div
+              role="status"
+              className="flex items-center gap-3 py-6 text-sm text-muted-foreground"
+            >
+              <span aria-hidden="true">
+                <Spinner />
+              </span>
+              {t("loading")}
+            </div>
+          )}
+          {consent && (
+            <>
+              <div className="min-w-0 rounded-lg border p-4">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {t("oauthApp")}
+                </p>
+                <h2 className="mt-1 break-words text-lg font-semibold">
+                  {consent.client || t("oauthUnnamedApp")}
+                </h2>
+              </div>
+              <div>
+                <h3 className="mb-3 text-sm font-semibold">
+                  {t("oauthPermissions")}
+                </h3>
+                <ul className="space-y-3">
+                  {consent.scopes.map((scope) => (
+                    <li key={scope} className="rounded-lg bg-muted/50 p-3">
+                      <p className="break-words text-sm font-medium">
+                        {scopeKeys[scope]
+                          ? t(`oauthScopeLabels.${scopeKeys[scope]}`)
+                          : scope}
+                      </p>
+                      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                        {scopeKeys[scope]
+                          ? t(`oauthScopeDescriptions.${scopeKeys[scope]}`)
+                          : t("oauthUnknownScope")}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="oauth-channel">{t("channel")}</Label>
+                <select
+                  id="oauth-channel"
+                  aria-describedby="oauth-channel-help"
+                  value={channel}
+                  disabled={busy || !consent.channelIds.length}
+                  className="flex min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  onChange={(event) => setChannel(event.target.value)}
+                >
+                  {!consent.channelIds.length && (
+                    <option value="">{t("oauthNoChannelOption")}</option>
+                  )}
+                  {consent.channelIds.map((id) => (
+                    <option key={id} value={id}>
+                      {consent.channels?.find((entry) => entry.id === id)
+                        ?.name ||
+                        (String(selectedChannel?.id) === id
+                          ? selectedChannel?.code
+                          : undefined) ||
+                        t("oauthChannelFallback", { id })}
+                    </option>
+                  ))}
+                </select>
+                <p
+                  id="oauth-channel-help"
+                  className="text-xs leading-relaxed text-muted-foreground"
+                >
+                  {t("oauthChannelHelp")}
+                </p>
+                {!channel && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {t("oauthNoChannel")}
+                  </p>
+                )}
+              </div>
+              <div className="rounded-lg border p-4 text-sm leading-relaxed text-muted-foreground">
+                <p className="mb-1 font-medium text-foreground">
+                  {t("oauthReadOnly")}
+                </p>
+                <p>{t("oauthWarning")}</p>
+              </div>
+              {busy && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("oauthSubmitting")}
+                </p>
+              )}
+              <div className="flex flex-col gap-3 border-t pt-5 sm:flex-row">
+                <Button
+                  className="min-h-11 w-full sm:flex-1"
+                  disabled={busy || !channel}
+                  onClick={() => void decide(true)}
+                >
+                  {t("approve")}
+                </Button>
+                <Button
+                  className="min-h-11 w-full sm:flex-1"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void decide(false)}
+                >
+                  {t("deny")}
+                </Button>
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
     </section>
   );
 }

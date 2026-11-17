@@ -6,6 +6,28 @@ description: "Historia wydań i zmiany w każdej wersji Deenruv"
 {/* Ta strona jest generowana automatycznie z głównego pliku CHANGELOG.md — nie edytuj ręcznie. */}
 {/* Uruchom: pnpm changelog:sync-docs */}
 
+## <small>1.0.17-dev.47 (2026-11-17)</small>
+
+#### Features
+
+-   **mcp-plugin** Polish the connection and OAuth consent experience with named, filtered channel selection, clearer scope and tool labels, localized English/Polish copy, and responsive light/dark layouts.
+-   **mcp-plugin** Add read-only analytics: `sales_summary` groups gross totals, order counts and rounded average order values by currency with equal-duration comparisons while preserving existing summary fields; `top_products` ranks original order-placed quantities and returns IDs only, not net/revenue rankings or product names.
+-   **mcp-plugin** Add `catalog_quality` field-presence checks across all non-deleted products, including disabled products, for up to five languages. These checks do not evaluate SEO quality.
+
+#### Fixes
+
+-   **mcp-plugin** Preserve namespaced tool labels containing colons in consent and connection views.
+
+#### Upgrade notes
+
+-   Import `@deenruv/mcp-plugin/plugin-ui/styles.css` into the **same existing Tailwind CSS entry** as the dashboard stylesheet; see the plugin README for the tested import example. The stylesheet is now exported and copied into the published UI artifact.
+-   This coordinated prerelease is based on `v1.0.17-dev.46` (`bad6e0a31884b6d018e5f6f5284ff7782be43942`). The dev.46 callback validation fix is unchanged and is not a new dev.47 feature.
+
+#### Verification notes
+
+-   Source-candidate checks covered English/Polish, light/dark and mobile/keyboard UI behavior plus normal Deenruv SQL.js browser consent, literal IPv4/IPv6 callbacks, MCP metrics, refresh and revocation. The version-only candidate update does not change those flows.
+-   PostgreSQL/MySQL reruns, actual OpenCode/ChatGPT clients, public HTTPS deployment and published-artifact/store installation remain unverified.
+
 ## <small>1.0.17-dev.46 (2026-11-17)</small>
 
 #### Fixes

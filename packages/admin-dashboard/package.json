@@ -1,6 +1,6 @@
 {
   "name": "@deenruv/admin-dashboard",
-  "version": "1.0.17-dev.46",
+  "version": "1.0.17-dev.47",
   "main": "dist/index.js",
   "style": "dist/index.css",
   "types": "dist/index.d.ts",

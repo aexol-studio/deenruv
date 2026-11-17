@@ -40,6 +40,21 @@ export const salesSchema = {
   from: z.string().datetime({ offset: true }),
   to: z.string().datetime({ offset: true }),
 };
+export const topProductsSchema = z
+  .object({
+    ...salesSchema,
+    currency: z.string().regex(/^[A-Z]{3}$/),
+    limit: z.number().int().min(1).max(20).default(10),
+  })
+  .strict();
+export const catalogQualitySchema = z
+  .object({
+    languages: z
+      .array(z.string().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/))
+      .min(1)
+      .max(5),
+  })
+  .strict();
 export function salesRange(input: { from: string; to: string }) {
   const { from, to } = z.object(salesSchema).strict().parse(input);
   const start = new Date(from);

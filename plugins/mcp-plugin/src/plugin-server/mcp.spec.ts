@@ -14,11 +14,17 @@ import express from "express";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import { request } from "node:http";
+import { OrderType } from "@deenruv/common/lib/generated-types";
 import { DataSource, EntitySchema, IsNull } from "typeorm";
 import {
   Administrator,
+  Permission,
+  CurrencyCode,
+  LanguageCode,
   Channel,
   Order,
+  OrderLine,
+  ProductVariant,
   Product,
   ProductTranslation,
   RequestContext,
@@ -42,12 +48,16 @@ import { tokenDigest } from "../../dist/plugin-server/policy.js";
 
 // Minimal core schemas exercise the production ORM queries without bootstrapping a store.
 const coreSchemas = [
-  new EntitySchema({
+  new EntitySchema<Channel>({
     name: "Channel",
     target: Channel,
-    columns: { id: { type: String, primary: true }, token: { type: String } },
+    columns: {
+      id: { type: String, primary: true },
+      token: { type: String },
+      code: { type: String },
+    },
   }),
-  new EntitySchema({
+  new EntitySchema<Role>({
     name: "Role",
     target: Role,
     columns: {
@@ -58,7 +68,7 @@ const coreSchemas = [
       channels: { type: "many-to-many", target: "Channel", joinTable: true },
     },
   }),
-  new EntitySchema({
+  new EntitySchema<User>({
     name: "User",
     target: User,
     columns: {
@@ -70,7 +80,7 @@ const coreSchemas = [
       roles: { type: "many-to-many", target: "Role", joinTable: true },
     },
   }),
-  new EntitySchema({
+  new EntitySchema<Administrator>({
     name: "Administrator",
     target: Administrator,
     columns: {
@@ -81,7 +91,7 @@ const coreSchemas = [
       user: { type: "one-to-one", target: "User", joinColumn: true },
     },
   }),
-  new EntitySchema({
+  new EntitySchema<Order>({
     name: "Order",
     target: Order,
     columns: {
@@ -99,6 +109,32 @@ const coreSchemas = [
       channels: { type: "many-to-many", target: "Channel", joinTable: true },
     },
   }),
+  new EntitySchema<ProductVariant>({
+    name: "ProductVariant",
+    target: ProductVariant,
+    columns: {
+      id: { type: String, primary: true },
+      productId: { type: String },
+      deletedAt: { type: Date, nullable: true, deleteDate: true },
+    },
+  }),
+  new EntitySchema<OrderLine>({
+    name: "OrderLine",
+    target: OrderLine,
+    columns: {
+      id: { type: String, primary: true },
+      quantity: { type: Number },
+      orderPlacedQuantity: { type: Number },
+    },
+    relations: {
+      order: { type: "many-to-one", target: "Order", joinColumn: true },
+      productVariant: {
+        type: "many-to-one",
+        target: "ProductVariant",
+        joinColumn: true,
+      },
+    },
+  }),
   new EntitySchema({
     name: "OrderHistoryEntry",
     columns: {
@@ -109,7 +145,7 @@ const coreSchemas = [
       data: { type: "simple-json" },
     },
   }),
-  new EntitySchema({
+  new EntitySchema<Product>({
     name: "Product",
     target: Product,
     columns: {
@@ -126,7 +162,7 @@ const coreSchemas = [
       },
     },
   }),
-  new EntitySchema({
+  new EntitySchema<ProductTranslation>({
     name: "ProductTranslation",
     target: ProductTranslation,
     columns: {
@@ -211,12 +247,12 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
     // Explicitly create ONLY disposable in-memory fixture tables after the plugin migration.
     await ds.synchronize();
     await ds.getRepository(Channel).save([
-      { id: "a", token: "channel-a" },
-      { id: "b", token: "channel-b" },
+      { id: "a", token: "channel-a", code: "Main store" },
+      { id: "b", token: "channel-b", code: "Private store" },
     ]);
     await ds.getRepository(Role).save({
       id: "role",
-      permissions: ["SuperAdmin"],
+      permissions: [Permission.SuperAdmin],
       channels: [{ id: "a" }],
     });
     await ds.getRepository(User).save({
@@ -233,10 +269,10 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
         id: `o${index}`,
         code: `ORDER-${index}`,
         state: "PaymentSettled",
-        currencyCode: "PLN",
+        currencyCode: CurrencyCode.PLN,
         orderPlacedAt: new Date("2026-01-03T00:00:00Z"),
         active: false,
-        type: "Regular",
+        type: OrderType.Regular,
         subTotalWithTax: 1000,
         shippingWithTax: 100,
         channels: [{ id: "a" }],
@@ -246,10 +282,10 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
         id: "foreign",
         code: "FOREIGN",
         state: "PaymentSettled",
-        currencyCode: "PLN",
+        currencyCode: CurrencyCode.PLN,
         orderPlacedAt: new Date("2026-01-03"),
         active: false,
-        type: "Regular",
+        type: OrderType.Regular,
         subTotalWithTax: 999999,
         shippingWithTax: 0,
         channels: [{ id: "b" }],
@@ -258,10 +294,10 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
         id: "eur",
         code: "EUR",
         state: "Shipped",
-        currencyCode: "EUR",
+        currencyCode: CurrencyCode.EUR,
         orderPlacedAt: new Date("2026-01-03"),
         active: false,
-        type: "Regular",
+        type: OrderType.Regular,
         subTotalWithTax: 500,
         shippingWithTax: 0,
         channels: [{ id: "a" }],
@@ -270,10 +306,10 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
         id: "cancelled",
         code: "CANCELLED",
         state: "Cancelled",
-        currencyCode: "PLN",
+        currencyCode: CurrencyCode.PLN,
         orderPlacedAt: new Date("2026-01-03"),
         active: false,
-        type: "Regular",
+        type: OrderType.Regular,
         subTotalWithTax: 999999,
         shippingWithTax: 0,
         channels: [{ id: "a" }],
@@ -299,7 +335,7 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
       {
         id: "t",
         base: { id: "p" },
-        languageCode: "en",
+        languageCode: LanguageCode.en,
         name: "Apple",
         slug: "apple",
         description: "",
@@ -307,7 +343,7 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
       {
         id: "f",
         base: { id: "foreign" },
-        languageCode: "en",
+        languageCode: LanguageCode.en,
         name: "Apple foreign",
         slug: "foreign",
         description: "private",
@@ -414,7 +450,7 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
     await ds.getRepository(User).update("owner", { deletedAt: null });
     await ds
       .getRepository(Role)
-      .update("role", { permissions: ["SuperAdmin"] });
+      .update("role", { permissions: [Permission.SuperAdmin] });
     const provisioned = await service.provision(ctx, {
       name: "test",
       channelId: "a",
@@ -450,7 +486,13 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
       listed.body.result.tools
         .map((tool: { name: string }) => tool.name)
         .sort(),
-    ).toEqual(["catalog_search", "order_lookup", "sales_summary"]);
+    ).toEqual([
+      "catalog_quality",
+      "catalog_search",
+      "order_lookup",
+      "sales_summary",
+      "top_products",
+    ]);
     expect(
       listed.body.result.tools.every(
         (tool: { annotations: { readOnlyHint: boolean } }) =>
@@ -475,6 +517,260 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
         grossMinorUnits: 137500,
       },
     ]);
+    expect(sales.summary).toMatchObject([
+      {
+        currency: "EUR",
+        orders: 1,
+        grossMinorUnits: 500,
+        averageOrderValueMinorUnits: 500,
+        previous: { orders: 0 },
+        changePercent: { orders: null, gross: null },
+      },
+      {
+        currency: "PLN",
+        orders: 125,
+        grossMinorUnits: 137500,
+        averageOrderValueMinorUnits: 1100,
+      },
+    ]);
+    expect(sales.comparison).toMatchObject({
+      from: "2025-12-23T00:00:00.000Z",
+      toExclusive: "2026-01-01T00:00:00.000Z",
+    });
+  });
+  it("compares equal periods per currency, handles empty periods and rejects unsafe date ranges", async () => {
+    const range = { from: "2026-01-10T00:00:00Z", to: "2026-01-19T00:00:00Z" };
+    const result = await business.sales("a", range);
+    expect(result.noOrders).toBe(true);
+    expect(result.summary).toMatchObject([
+      {
+        currency: "EUR",
+        orders: 0,
+        grossMinorUnits: 0,
+        averageOrderValueMinorUnits: null,
+        changePercent: { orders: -100, gross: -100, averageOrderValue: null },
+      },
+      { currency: "PLN", orders: 0, changePercent: { orders: -100 } },
+    ]);
+    expect(
+      (
+        await business.sales("b", {
+          from: "2025-01-01T00:00:00Z",
+          to: "2025-01-02T00:00:00Z",
+        })
+      ).summary,
+    ).toEqual([]);
+    await expect(
+      business.sales("a", { from: range.to, to: range.from }),
+    ).rejects.toThrow();
+    await expect(
+      business.sales("a", { from: range.from, to: "2026-03-01T00:00:00Z" }),
+    ).rejects.toThrow();
+    await ds.getRepository(Order).save({
+      id: "previous-period",
+      code: "PREVIOUS",
+      state: "PaymentSettled",
+      currencyCode: CurrencyCode.PLN,
+      orderPlacedAt: new Date("2026-01-02T00:00:00Z"),
+      active: false,
+      type: OrderType.Regular,
+      subTotalWithTax: 2100,
+      shippingWithTax: 100,
+      channels: [{ id: "a" }],
+    });
+    try {
+      const compared = await business.sales("a", {
+        from: "2026-01-03T00:00:00Z",
+        to: "2026-01-04T00:00:00Z",
+      });
+      expect(
+        compared.summary.find((row) => row.currency === "PLN"),
+      ).toMatchObject({
+        orders: 125,
+        grossMinorUnits: 137500,
+        averageOrderValueMinorUnits: 1100,
+        previous: {
+          orders: 1,
+          grossMinorUnits: 2200,
+          averageOrderValueMinorUnits: 2200,
+        },
+        changePercent: { orders: 12400, gross: 6150, averageOrderValue: -50 },
+      });
+    } finally {
+      await ds.getRepository(Order).delete("previous-period");
+    }
+  });
+  it("ranks original placed units by product with currency/channel/state filters and bounded HTTP input", async () => {
+    await ds.getRepository(ProductVariant).save([
+      { id: "v1", productId: "p", deletedAt: new Date() },
+      { id: "v2", productId: "p" },
+      { id: "v3", productId: "other" },
+    ]);
+    await ds.getRepository(OrderLine).save([
+      {
+        id: "l1",
+        order: { id: "o0" },
+        productVariant: { id: "v1" },
+        quantity: 1,
+        orderPlacedQuantity: 7,
+      },
+      {
+        id: "l2",
+        order: { id: "o0" },
+        productVariant: { id: "v2" },
+        quantity: 2,
+        orderPlacedQuantity: 2,
+      },
+      {
+        id: "l3",
+        order: { id: "o1" },
+        productVariant: { id: "v3" },
+        quantity: 3,
+        orderPlacedQuantity: 3,
+      },
+      {
+        id: "lf",
+        order: { id: "foreign" },
+        productVariant: { id: "v3" },
+        quantity: 999,
+        orderPlacedQuantity: 999,
+      },
+      {
+        id: "lc",
+        order: { id: "cancelled" },
+        productVariant: { id: "v3" },
+        quantity: 999,
+        orderPlacedQuantity: 999,
+      },
+      {
+        id: "le",
+        order: { id: "eur" },
+        productVariant: { id: "v3" },
+        quantity: 20,
+        orderPlacedQuantity: 20,
+      },
+    ]);
+    try {
+      const input = {
+        from: "2026-01-01T00:00:00Z",
+        to: "2026-01-10T00:00:00Z",
+        currency: "PLN",
+        limit: 1,
+      };
+      const response = await rpc("tools/call", {
+        name: "top_products",
+        arguments: input,
+      });
+      expect(response.body.result.isError).not.toBe(true);
+      const result = JSON.parse(response.body.result.content[0].text);
+      expect(result.items).toEqual([
+        { productId: "p", orderedUnits: 9, orders: 1 },
+      ]);
+      expect(result.hasMore).toBe(true);
+      expect(
+        (await business.topProducts("a", { ...input, currency: "EUR" })).items,
+      ).toEqual([{ productId: "other", orderedUnits: 20, orders: 1 }]);
+      expect(
+        (await business.topProducts("a", { ...input, currency: "USD" })).items,
+      ).toEqual([]);
+      expect(
+        (
+          await rpc("tools/call", {
+            name: "top_products",
+            arguments: { ...input, limit: 21 },
+          })
+        ).body.result.isError,
+      ).toBe(true);
+      expect(JSON.stringify(result)).not.toMatch(
+        /SECRET|customer|address|Apple/,
+      );
+    } finally {
+      await ds.getRepository(OrderLine).clear();
+      await ds.getRepository(ProductVariant).clear();
+    }
+  });
+  it("aggregates the entire catalog with disabled/deleted/foreign products and duplicate translations", async () => {
+    const products = Array.from({ length: 25 }, (_, index) => ({
+      id: `quality-${index}`,
+      enabled: index % 2 === 0,
+      deletedAt: null,
+      channels: [{ id: "a" }],
+    }));
+    await ds.getRepository(Product).save([
+      ...products,
+      {
+        id: "quality-deleted",
+        enabled: true,
+        deletedAt: new Date(),
+        channels: [{ id: "a" }],
+      },
+    ]);
+    await ds.getRepository(ProductTranslation).save([
+      {
+        id: "quality-t1",
+        base: { id: "quality-0" },
+        languageCode: LanguageCode.en,
+        name: "Valid",
+        slug: "valid",
+        description: "<p></p>",
+      },
+      {
+        id: "quality-t2",
+        base: { id: "quality-0" },
+        languageCode: LanguageCode.en,
+        name: " ",
+        slug: "valid",
+        description: "<p></p>",
+      },
+    ]);
+    try {
+      const response = await rpc("tools/call", {
+        name: "catalog_quality",
+        arguments: { languages: ["en", "pl"] },
+      });
+      expect(response.body.result.isError).not.toBe(true);
+      const result = JSON.parse(response.body.result.content[0].text);
+      expect(result).toMatchObject({
+        total: 26,
+        enabled: 14,
+        disabled: 12,
+        truncated: false,
+        translations: [
+          {
+            language: "en",
+            missingTranslation: 24,
+            missingName: 25,
+            missingSlug: 24,
+            missingDescription: 25,
+            incomplete: 26,
+            complete: 0,
+          },
+          { language: "pl", missingTranslation: 26, incomplete: 26 },
+        ],
+      });
+      expect(
+        (await business.catalogQuality("b", { languages: ["en"] })).total,
+      ).toBe(1);
+      expect(
+        (await business.catalogQuality("missing", { languages: ["en"] })).total,
+      ).toBe(0);
+      expect(
+        (
+          await rpc("tools/call", {
+            name: "catalog_quality",
+            arguments: { languages: Array(6).fill("en") },
+          })
+        ).body.result.isError,
+      ).toBe(true);
+      expect(JSON.stringify(result)).not.toContain("Apple foreign");
+    } finally {
+      await ds
+        .getRepository(ProductTranslation)
+        .delete(["quality-t1", "quality-t2"]);
+      await ds
+        .getRepository(Product)
+        .delete([...products.map((product) => product.id), "quality-deleted"]);
+    }
   });
   it("isolates order and catalog channel and excludes note content", async () => {
     expect(await business.order("a", "FOREIGN")).toEqual({ found: false });
@@ -541,18 +837,64 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
       }),
     ).rejects.toThrow();
     const role = await ds.getRepository(Role).findOneByOrFail({ id: "role" });
-    role.permissions = ["ReadCatalog"];
+    role.permissions = [Permission.ReadCatalog];
     await ds.getRepository(Role).save(role);
     const listed = await rpc("tools/list");
     expect(
       listed.body.result.tools.map((tool: { name: string }) => tool.name),
-    ).toEqual(["catalog_search"]);
+    ).toEqual(["catalog_quality", "catalog_search"]);
+    for (const name of ["sales_summary", "top_products"]) {
+      const result = await rpc("tools/call", {
+        name,
+        arguments: {
+          from: "2026-01-01T00:00:00Z",
+          to: "2026-01-02T00:00:00Z",
+          ...(name === "top_products" ? { currency: "PLN" } : {}),
+        },
+      });
+      expect(result.body.error ?? result.body.result?.isError).toBeTruthy();
+    }
     await expect(service.management(ctx)).rejects.toThrow();
     await ds.getRepository(User).update("owner", { deletedAt: new Date() });
     expect((await rpc("tools/list")).status).toBe(401);
     await ds.getRepository(User).update("owner", { deletedAt: null });
-    role.permissions = ["SuperAdmin"];
+    role.permissions = [Permission.SuperAdmin];
     await ds.getRepository(Role).save(role);
+  });
+  it("allows sales analytics with ReadOrder alone without adding catalog or order lookup access", async () => {
+    const grant = await service.provision(ctx, {
+      name: "Sales only",
+      channelId: "a",
+      scopes: ["sales:read"],
+      expiresInDays: 1,
+    });
+    await ds
+      .getRepository(Role)
+      .update("role", { permissions: [Permission.ReadOrder] });
+    try {
+      const listed = await rpc("tools/list", undefined, grant.token);
+      expect(
+        listed.body.result.tools
+          .map((tool: { name: string }) => tool.name)
+          .sort(),
+      ).toEqual(["sales_summary", "top_products"]);
+      const result = await rpc(
+        "tools/call",
+        {
+          name: "sales_summary",
+          arguments: {
+            from: "2026-01-01T00:00:00Z",
+            to: "2026-01-10T00:00:00Z",
+          },
+        },
+        grant.token,
+      );
+      expect(result.body.result.isError).not.toBe(true);
+    } finally {
+      await ds
+        .getRepository(Role)
+        .update("role", { permissions: [Permission.SuperAdmin] });
+    }
   });
   it("fails closed on expired/revoked connections and does not audit arguments or secrets", async () => {
     await ds
@@ -634,6 +976,8 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
     );
     expect(consentResponse.status).toBe(200);
     const consent = await consentResponse.json();
+    expect(consent.channelIds).toEqual(["a"]);
+    expect(consent.channels).toEqual([{ id: "a", name: "Main store" }]);
     const approve = await globalThis.fetch(
       `${base}/mcp/oauth/requests/${handle}`,
       {
@@ -759,17 +1103,42 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
       ).toBe(200);
     }
   });
+  it("returns no channel names or IDs when live roles no longer allow the requested scope", async () => {
+    const response = await begin({ scope: "sales:read" });
+    const target = new URL(response.headers.get("location")!);
+    const handle = target.searchParams.get("oauth_request")!;
+    const cookie = response.headers.get("set-cookie")!.split(";")[0];
+    await ds
+      .getRepository(Role)
+      .update("role", { permissions: [Permission.ReadCatalog] });
+    try {
+      const consent = await globalThis.fetch(
+        `${base}/mcp/oauth/requests/${handle}`,
+        { headers: { Cookie: cookie } },
+      );
+      expect(consent.status).toBe(200);
+      const body = await consent.json();
+      expect(body.channelIds).toEqual([]);
+      expect(body.channels).toEqual([]);
+      expect(JSON.stringify(body)).not.toContain("Main store");
+    } finally {
+      await ds
+        .getRepository(Role)
+        .update("role", { permissions: [Permission.SuperAdmin] });
+    }
+  });
   it("rejects foreign clients, redirects, resources, PKCE downgrade, unknown scope and invalid consent bindings", async () => {
     expect((await begin({ client_id: "attacker" })).status).toBe(400);
     expect(
       (await begin({ redirect_uri: "https://evil.example/callback" })).status,
     ).toBe(400);
-    for (const override of [
+    const invalidOverrides: Record<string, string>[] = [
       { resource: "https://evil.example/mcp" },
       { code_challenge_method: "plain" },
       { scope: "orders:write" },
       { code_challenge: "invalid" },
-    ]) {
+    ];
+    for (const override of invalidOverrides) {
       const response = await begin(override);
       expect(response.status).toBe(302);
       expect(
@@ -841,13 +1210,15 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
       (await rpc("tools/list", undefined, refreshed.access_token)).status,
     ).toBe(401);
     const active = await (await exchange((await grant()).code)).json();
-    await ds.getRepository(Role).update("role", { permissions: ["ReadOrder"] });
+    await ds
+      .getRepository(Role)
+      .update("role", { permissions: [Permission.ReadOrder] });
     expect(
       (await rpc("tools/list", undefined, active.access_token)).status,
     ).toBe(401);
     await ds
       .getRepository(Role)
-      .update("role", { permissions: ["SuperAdmin"] });
+      .update("role", { permissions: [Permission.SuperAdmin] });
     await ds
       .getRepository(McpOAuthToken)
       .update(
@@ -899,7 +1270,7 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
       } else {
         await ds
           .getRepository(Role)
-          .update("role", { permissions: ["ReadOrder"] });
+          .update("role", { permissions: [Permission.ReadOrder] });
       }
       for (const response of [
         await exchange(forCode.code),
@@ -936,12 +1307,12 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
     const authorized = await grant({ scope: "catalog:read orders:read" });
     await ds
       .getRepository(Role)
-      .update("role", { permissions: ["ReadCatalog"] });
+      .update("role", { permissions: [Permission.ReadCatalog] });
     const issued = await (await exchange(authorized.code)).json();
     expect(issued.scope).toBe("catalog:read");
     await ds
       .getRepository(Role)
-      .update("role", { permissions: ["SuperAdmin"] });
+      .update("role", { permissions: [Permission.SuperAdmin] });
     expect((await oauth.authenticate(issued.access_token)).scopes).toEqual([
       "catalog:read",
     ]);
@@ -1028,7 +1399,7 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
   it("issues to a selected recipient, intersects live permissions and permits a channel manager to revoke departed recipients", async () => {
     await ds.getRepository(Role).save({
       id: "reader",
-      permissions: ["ReadCatalog"],
+      permissions: [Permission.ReadCatalog],
       channels: [{ id: "a" }],
     });
     await ds.getRepository(User).save({
@@ -1090,7 +1461,7 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
       await ds.getRepository(ProductTranslation).save({
         id: `zt${i}`,
         base: { id: `z${String(i).padStart(2, "0")}` },
-        languageCode: "pl",
+        languageCode: LanguageCode.pl,
         name: `Produkt ${i}`,
         slug: `produkt-${i}`,
         description: i % 2 === 0 ? "opis" : "",
@@ -1109,7 +1480,7 @@ describe("migrated disposable database and real Streamable HTTP SDK", () => {
     await ds.getRepository(ProductTranslation).save({
       id: "extra-en",
       base: { id: "z00" },
-      languageCode: "en",
+      languageCode: LanguageCode.en,
       name: "English exclusive",
       slug: "exclusive",
       description: "Complete",

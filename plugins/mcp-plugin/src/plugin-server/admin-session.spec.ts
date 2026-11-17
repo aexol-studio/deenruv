@@ -303,9 +303,11 @@ describe.each(tokenMethods.map((method) => ({ method })))(
         },
       });
       expect(accepted.status).toBe(200);
-      expect((await accepted.json()).result.tools[0].name).toBe(
-        "catalog_search",
-      );
+      expect(
+        (await accepted.json()).result.tools
+          .map((tool: { name: string }) => tool.name)
+          .sort(),
+      ).toEqual(["catalog_quality", "catalog_search"]);
       expect(getSession.mock.calls[0][0]).toBe(
         supportsCookie ? "shop-session" : scopedToken,
       );

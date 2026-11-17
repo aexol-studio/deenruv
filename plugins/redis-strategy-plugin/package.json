@@ -1,6 +1,6 @@
 {
   "name": "@deenruv/redis-strategy-plugin",
-  "version": "1.0.17-dev.46",
+  "version": "1.0.17-dev.47",
   "license": "MIT",
   "type": "module",
   "publishConfig": {

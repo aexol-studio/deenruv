@@ -1,6 +1,6 @@
 {
   "name": "@deenruv/mcp-plugin",
-  "version": "1.0.17-dev.46",
+  "version": "1.0.17-dev.47",
   "description": "Optional, channel-scoped read-only MCP access for Deenruv",
   "license": "MIT",
   "publishConfig": {
@@ -14,6 +14,7 @@
     "dist/plugin-server",
     "dist/plugin-ui/*.js",
     "dist/plugin-ui/*.d.ts",
+    "dist/plugin-ui/*.css",
     "dist/plugin-ui/locales/*.json",
     "README.md"
   ],
@@ -30,13 +31,14 @@
       "import": "./dist/plugin-server/index.js",
       "require": "./dist/plugin-server/index.js"
     },
+    "./plugin-ui/styles.css": "./dist/plugin-ui/styles.css",
     "./plugin-ui": {
       "types": "./dist/plugin-ui/index.d.ts",
       "import": "./dist/plugin-ui/index.js"
     }
   },
   "scripts": {
-    "build": "tsc -p src/plugin-server && node scripts/copy-server-package.mjs && tsc -p src/plugin-ui",
+    "build": "tsc -p src/plugin-server && node scripts/copy-server-package.mjs && tsc -p src/plugin-ui && node scripts/copy-ui-styles.mjs",
     "test": "pnpm build && vitest run",
     "lint": "eslint src"
   },

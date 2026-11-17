@@ -13,7 +13,7 @@ import {
 } from "@deenruv/react-ui-devkit";
 import en from "./locales/en.json" with { type: "json" };
 import pl from "./locales/pl.json" with { type: "json" };
-import { OAuthConsentPage } from "./OAuthConsentPage.js";
+import { OAuthConsentPage, scopeKeys } from "./OAuthConsentPage.js";
 
 const ns = "mcp-plugin";
 const scopeNames = [
@@ -280,7 +280,7 @@ function ConnectionsPage({ serverUrl }: McpUIOptions) {
                     )
                   }
                 />
-                {t(scope)}
+                {t(`oauthScopeLabels.${scopeKeys[scope]}`)}
               </label>
             ))}
             <Button
@@ -322,7 +322,15 @@ function ConnectionsPage({ serverUrl }: McpUIOptions) {
                   ? t("expired")
                   : t("active")}
             </p>
-            <p>{connection.scopes.map((scope) => t(scope)).join(", ")}</p>
+            <p>
+              {connection.scopes
+                .map((scope) =>
+                  scopeKeys[scope]
+                    ? t(`oauthScopeLabels.${scopeKeys[scope]}`)
+                    : scope,
+                )
+                .join(", ")}
+            </p>
             <p>
               {t("expires")}: {new Date(connection.expiresAt).toLocaleString()}
             </p>
@@ -426,7 +434,7 @@ export function createMcpUIPlugin({ serverUrl }: McpUIOptions) {
     throw new Error("Expected server origin");
   return createDeenruvUIPlugin({
     name: "mcp-plugin",
-    version: "1.0.17-dev.46",
+    version: "1.0.17-dev.47",
     pages: [
       { path: "", element: <ConnectionsPage serverUrl={url.origin} /> },
       { path: "consent", element: <OAuthConsentPage serverUrl={url.origin} /> },

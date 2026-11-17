@@ -1,0 +1,2 @@
+/* Import into the panel's Tailwind entry alongside the dashboard stylesheet. */
+@source "./**/*.js";
