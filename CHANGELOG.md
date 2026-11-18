@@ -1,3 +1,13 @@
+## <small>1.0.17-dev.49 (2026-11-18)</small>
+
+#### Fixes
+
+-   **mcp-plugin** Fix `catalog_quality` completeness counts so a blank name, slug, or description affects only the same product and language. Add eight regression tests for translation presence, language and product isolation, and catalog scope.
+
+#### Upgrade notes
+
+-   This coordinated prerelease is based on `v1.0.17-dev.48` (`b16b38cae4e4bd40dee35eca559019d77ad5cef8`). No API, schema or migration change is required.
+
 ## <small>1.0.17-dev.48 (2026-11-17)</small>
 
 #### Fixes

@@ -1,6 +1,6 @@
 {
   "name": "@deenruv/mcp-plugin",
-  "version": "1.0.17-dev.48",
+  "version": "1.0.17-dev.49",
   "description": "Optional, channel-scoped read-only MCP access for Deenruv",
   "license": "MIT",
   "publishConfig": {

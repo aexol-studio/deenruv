@@ -264,7 +264,7 @@ export class McpBusinessService {
           .from(ProductTranslation, "t")
           .where("t.base = p.id")
           .andWhere("t.languageCode = :language");
-        if (condition) sub.andWhere(condition);
+        if (condition) sub.andWhere(`(${condition})`);
         return `EXISTS ${sub.getQuery()}`;
       };
       const blank = (field: string) =>
