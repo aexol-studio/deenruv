@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* DeenruvAdminPanel resolves the selected theme, including system mode, on <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @source "./";
 @source "../../node_modules/@deenruv/admin-dashboard/dist/**/*.js";
 @source "../../node_modules/@deenruv/react-ui-devkit/dist/**/*.js";

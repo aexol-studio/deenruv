@@ -6,6 +6,18 @@ description: "Release history and changes for each version of Deenruv"
 {/* This page is auto-generated from the root CHANGELOG.md — do not edit manually. */}
 {/* Run: pnpm changelog:sync-docs */}
 
+## <small>1.0.17-dev.50 (2026-12-15)</small>
+
+#### Fixes
+
+-   **mcp-plugin** Group connection fields with their labels and adapt the setup guide, permissions and existing connections to the available panel width. Clarify English and Polish guidance and show unavailable permissions as disabled and unchecked.
+-   **admin-dashboard** Make `dark:` styles follow the theme selected in the dashboard, even when it differs from the operating system preference.
+
+#### Upgrade notes
+
+-   Rebuild the panel CSS. For MCP, include `@deenruv/mcp-plugin/plugin-ui/styles.css` in the same Tailwind entry as the dashboard stylesheet.
+-   This coordinated prerelease is based on `v1.0.17-dev.49` (`990b7a35d5bb1211c7a8a2463098b2bb34db0ced`). No API, schema or migration change is required.
+
 ## <small>1.0.17-dev.49 (2026-11-18)</small>
 
 #### Fixes
